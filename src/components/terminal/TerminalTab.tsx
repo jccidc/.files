@@ -7,17 +7,18 @@ import type { Tab } from '../../types';
 
 import '@xterm/xterm/css/xterm.css';
 
-export function TerminalTab({ tab }: { tab: Tab }) {
+export function TerminalTab({ tab, active }: { tab: Tab; active: boolean }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
-  const idRef = useRef(tab.id);
-  const spawnedRef = useRef(false);
 
   const settings = useSettingsStore((s) => s.settings);
 
   useEffect(() => {
     if (!containerRef.current) return;
+    const id = `${tab.id}-${crypto.randomUUID()}`;
+    let disposed = false;
+    let ready = false;
 
     const term = new Terminal({
       fontFamily: "'JetBrains Mono', monospace",
@@ -54,16 +55,17 @@ export function TerminalTab({ tab }: { tab: Tab }) {
     term.open(containerRef.current);
 
     // Small delay to allow DOM to settle before first fit
-    requestAnimationFrame(() => {
+    const frame = requestAnimationFrame(() => {
+      if (disposed) return;
       fit.fit();
 
-      if (!spawnedRef.current) {
-        spawnedRef.current = true;
-        const { rows, cols } = term;
-        spawnPty(idRef.current, settings.terminal_shell, rows, cols, tab.path).catch((err) => {
-          term.writeln(`\r\n\x1b[31mFailed to spawn shell: ${err}\x1b[0m`);
-        });
-      }
+      const { rows, cols } = term;
+      spawnPty(id, settings.terminal_shell, rows, cols, tab.path).then(() => {
+        if (disposed) void killPty(id).catch(() => {});
+        else ready = true;
+      }).catch((err) => {
+        if (!disposed) term.writeln(`\r\n\x1b[31mFailed to spawn shell: ${err}\x1b[0m`);
+      });
     });
 
     termRef.current = term;
@@ -71,21 +73,22 @@ export function TerminalTab({ tab }: { tab: Tab }) {
 
     // Listen for pty output
     let unlisten: (() => void) | undefined;
-    onPtyOutput(idRef.current, (data) => {
-      term.write(data);
+    onPtyOutput(id, (data) => {
+      if (!disposed) term.write(data);
     }).then((fn) => {
-      unlisten = fn;
+      if (disposed) fn();
+      else unlisten = fn;
     });
 
     // Forward user input to pty
     const onData = term.onData((data) => {
-      writePty(idRef.current, data).catch(() => {});
+      if (ready) writePty(id, data).catch(() => {});
     });
 
     // Resize observer
     const observer = new ResizeObserver(() => {
       requestAnimationFrame(() => {
-        if (fitRef.current) {
+        if (!disposed && fitRef.current) {
           fitRef.current.fit();
         }
       });
@@ -93,20 +96,33 @@ export function TerminalTab({ tab }: { tab: Tab }) {
     observer.observe(containerRef.current);
 
     return () => {
+      disposed = true;
+      cancelAnimationFrame(frame);
       observer.disconnect();
       onData.dispose();
       if (unlisten) unlisten();
-      killPty(idRef.current).catch(() => {});
+      killPty(id).catch(() => {});
       term.dispose();
       termRef.current = null;
       fitRef.current = null;
     };
   }, []);
 
+  // Re-fit + focus when the tab becomes visible again (display:none while hidden
+  // leaves xterm with zero-size geometry and drops keyboard focus).
+  useEffect(() => {
+    if (!active) return;
+    requestAnimationFrame(() => {
+      fitRef.current?.fit();
+      termRef.current?.focus();
+    });
+  }, [active]);
+
   return (
     <div
       ref={containerRef}
       style={{
+        display: active ? undefined : 'none',
         flex: 1,
         background: 'var(--terminal-bg, var(--void))',
         padding: 4,

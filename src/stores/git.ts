@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { latestTask } from '../utils/latestTask';
 import {
   gitRepoInfo,
   gitStatus,
@@ -51,7 +52,36 @@ interface GitState {
   setCommitMessage: (msg: string) => void;
 }
 
-export const useGitStore = create<GitState>((set, get) => ({
+export const useGitStore = create<GitState>((set, get) => {
+  let repoVersion = 0;
+  let branchesVersion = 0;
+  let logVersion = 0;
+  let diffVersion = 0;
+  const readRepo = latestTask(async (request: { path: string; version: number }, isCurrent) => {
+    try {
+      const info = await gitRepoInfo(request.path);
+      if (!isCurrent() || request.version !== repoVersion) return;
+      set({ repoInfo: info, error: null });
+      if (info.is_repo && info.root) void get().refreshStatus(info.root);
+    } catch (e) {
+      if (isCurrent() && request.version === repoVersion) set({ repoInfo: null, error: String(e) });
+    }
+  });
+  const readStatus = latestTask(async (request: { path: string; version: number }, isCurrent) => {
+    try {
+      const result = await gitStatus(request.path);
+      if (!isCurrent() || request.version !== repoVersion || get().repoInfo?.root !== request.path) return;
+      set({
+        files: result.files,
+        repoInfo: { is_repo: true, root: request.path, branch: result.branch,
+          ahead: result.ahead, behind: result.behind, has_remote: result.has_remote },
+        loading: false, error: null,
+      });
+    } catch (e) {
+      if (isCurrent() && request.version === repoVersion) set({ error: String(e), loading: false });
+    }
+  });
+  return ({
   repoInfo: null,
   files: [],
   branches: [],
@@ -63,60 +93,46 @@ export const useGitStore = create<GitState>((set, get) => ({
   commitMessage: '',
 
   checkRepo: async (path) => {
-    try {
-      const info = await gitRepoInfo(path);
-      set({ repoInfo: info, error: null });
-      if (info.is_repo && info.root) {
-        // Auto-refresh status when we detect a repo
-        get().refreshStatus(info.root);
-      }
-    } catch {
-      set({ repoInfo: null });
-    }
+    const version = ++repoVersion;
+    set({ repoInfo: null, files: [], branches: [], log: [], diff: null, loading: false, error: null });
+    await readRepo({ path, version });
   },
 
   refreshStatus: async (path) => {
+    if (get().repoInfo?.root !== path) return;
     set({ loading: true });
-    try {
-      const result = await gitStatus(path);
-      set({
-        files: result.files,
-        repoInfo: {
-          is_repo: true,
-          root: path,
-          branch: result.branch,
-          ahead: result.ahead,
-          behind: result.behind,
-          has_remote: result.has_remote,
-        },
-        loading: false,
-        error: null,
-      });
-    } catch (e) {
-      set({ error: String(e), loading: false });
-    }
+    await readStatus({ path, version: repoVersion });
   },
 
   refreshBranches: async (path) => {
+    const context = repoVersion;
+    const request = ++branchesVersion;
     try {
       const branches = await gitBranches(path);
+      if (context !== repoVersion || request !== branchesVersion) return;
       set({ branches });
     } catch {}
   },
 
   refreshLog: async (path) => {
+    const context = repoVersion;
+    const request = ++logVersion;
     try {
       const log = await gitLog(path, 50);
+      if (context !== repoVersion || request !== logVersion) return;
       set({ log });
     } catch {}
   },
 
   loadDiff: async (path, staged) => {
+    const context = repoVersion;
+    const request = ++diffVersion;
     try {
       const diff = await gitDiff(path, staged);
+      if (context !== repoVersion || request !== diffVersion) return;
       set({ diff, diffStaged: staged });
     } catch {
-      set({ diff: null });
+      if (context === repoVersion && request === diffVersion) set({ diff: null });
     }
   },
 
@@ -218,4 +234,5 @@ export const useGitStore = create<GitState>((set, get) => ({
   },
 
   setCommitMessage: (msg) => set({ commitMessage: msg }),
-}));
+  });
+});

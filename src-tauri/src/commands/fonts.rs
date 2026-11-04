@@ -26,7 +26,11 @@ fn family_from_filename(name: &str) -> String {
 }
 
 #[tauri::command]
-pub fn list_system_fonts() -> Result<Vec<String>, String> {
+pub async fn list_system_fonts() -> Result<Vec<String>, String> {
+    crate::utils::background::run("list_system_fonts", move || list_system_fonts_blocking()).await
+}
+
+pub(crate) fn list_system_fonts_blocking() -> Result<Vec<String>, String> {
     let mut families = BTreeSet::new();
 
     // Read font names from Windows registry (gives actual family names like "Segoe UI", not filenames)

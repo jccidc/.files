@@ -7,7 +7,11 @@ const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 /// List contents of the Recycle Bin
 #[tauri::command]
-pub fn list_recycle_bin() -> Result<Vec<(String, String, String)>, String> {
+pub async fn list_recycle_bin() -> Result<Vec<(String, String, String)>, String> {
+    crate::utils::background::run("list_recycle_bin", move || list_recycle_bin_blocking()).await
+}
+
+pub(crate) fn list_recycle_bin_blocking() -> Result<Vec<(String, String, String)>, String> {
     let script = r#"
     $shell = New-Object -ComObject Shell.Application
     $bin = $shell.Namespace(10)
@@ -18,10 +22,12 @@ pub fn list_recycle_bin() -> Result<Vec<(String, String, String)>, String> {
         Write-Output ($n + '|' + $p + '|' + $s)
     }
     "#;
-    let output = std::process::Command::new("powershell")
+    let output = crate::utils::process::output_with_timeout(
+        std::process::Command::new("powershell")
         .args(["-NoProfile", "-Command", script])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
+        .creation_flags(CREATE_NO_WINDOW),
+        std::time::Duration::from_secs(15),
+    )
         .map_err(|e| e.to_string())?;
 
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -300,7 +306,11 @@ pub fn toggle_fullscreen(window: tauri::WebviewWindow) -> Result<(), String> {
 /// Get currently playing Spotify track by reading the Spotify window title.
 /// Returns (artist, track, is_playing). No API key needed.
 #[tauri::command]
-pub fn get_spotify_status() -> Result<(String, String, bool), String> {
+pub async fn get_spotify_status() -> Result<(String, String, bool), String> {
+    crate::utils::background::run("get_spotify_status", move || get_spotify_status_blocking()).await
+}
+
+pub(crate) fn get_spotify_status_blocking() -> Result<(String, String, bool), String> {
     let script = r#"
     $spotify = Get-Process -Name Spotify -ErrorAction SilentlyContinue |
         Where-Object { $_.MainWindowTitle -ne '' -and $_.MainWindowTitle -ne 'Spotify' -and $_.MainWindowTitle -ne 'Spotify Free' -and $_.MainWindowTitle -ne 'Spotify Premium' } |
@@ -311,10 +321,12 @@ pub fn get_spotify_status() -> Result<(String, String, bool), String> {
         Write-Output ''
     }
     "#;
-    let output = std::process::Command::new("powershell")
+    let output = crate::utils::process::output_with_timeout(
+        std::process::Command::new("powershell")
         .args(["-NoProfile", "-Command", script])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
+        .creation_flags(CREATE_NO_WINDOW),
+        std::time::Duration::from_secs(15),
+    )
         .map_err(|e| e.to_string())?;
 
     let title = String::from_utf8_lossy(&output.stdout).trim().to_string();
@@ -334,6 +346,10 @@ pub fn get_spotify_status() -> Result<(String, String, bool), String> {
 /// Get system resource usage (CPU %, RAM used/total, battery %)
 #[tauri::command]
 pub async fn get_system_stats() -> Result<(f32, u64, u64, Option<u32>), String> {
+    crate::utils::background::run("get_system_stats", move || get_system_stats_blocking()).await
+}
+
+pub(crate) fn get_system_stats_blocking() -> Result<(f32, u64, u64, Option<u32>), String> {
     // CPU, RAM used, RAM total, Battery %
     let script = r#"
     $cpu = (Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average

@@ -10,9 +10,10 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
 
 interface Props {
   path: string;
+  version?: string;
 }
 
-export function PdfPreview({ path }: Props) {
+export function PdfPreview({ path, version }: Props) {
   const [numPages, setNumPages] = useState(0);
   const [currentPage, setCurrentPage] = useState(1);
   const [scale, setScale] = useState(1.5);
@@ -20,17 +21,18 @@ export function PdfPreview({ path }: Props) {
   const [loading, setLoading] = useState(true);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const pdfDocRef = useRef<pdfjsLib.PDFDocumentProxy | null>(null);
+  const renderTask = useRef<pdfjsLib.RenderTask | null>(null);
+  const renderSequence = useRef(0);
 
   // Load PDF document via Tauri asset protocol
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    setCurrentPage(1);
 
     (async () => {
       try {
-        const url = convertFileSrc(path);
+        const url = convertFileSrc(path) + (version ? `?v=${encodeURIComponent(version)}` : '');
         const resp = await fetch(url);
         const buffer = await resp.arrayBuffer();
         const data = new Uint8Array(buffer);
@@ -38,40 +40,50 @@ export function PdfPreview({ path }: Props) {
         if (cancelled) { pdf.destroy(); return; }
         pdfDocRef.current = pdf;
         setNumPages(pdf.numPages);
+        setCurrentPage(page => Math.min(page, pdf.numPages));
         setLoading(false);
       } catch (e) {
-        if (!cancelled) setError(String(e));
-        setLoading(false);
+        if (!cancelled) {
+          setError(String(e));
+          setLoading(false);
+        }
       }
     })();
 
     return () => {
       cancelled = true;
+      renderSequence.current++;
+      renderTask.current?.cancel();
       pdfDocRef.current?.destroy();
       pdfDocRef.current = null;
     };
-  }, [path]);
+  }, [path, version]);
 
   // Render current page
   const renderPage = useCallback(async () => {
+    const sequence = ++renderSequence.current;
+    renderTask.current?.cancel();
     const pdf = pdfDocRef.current;
     const canvas = canvasRef.current;
     if (!pdf || !canvas) return;
 
     try {
       const page = await pdf.getPage(currentPage);
+      if (sequence !== renderSequence.current) return;
       const viewport = page.getViewport({ scale });
       canvas.width = viewport.width;
       canvas.height = viewport.height;
       const ctx = canvas.getContext('2d')!;
-      await page.render({ canvasContext: ctx, viewport, canvas } as any).promise;
+      renderTask.current = page.render({ canvasContext: ctx, viewport, canvas } as any);
+      await renderTask.current.promise;
     } catch (e) {
-      setError(String(e));
+      if (sequence === renderSequence.current && (e as Error).name !== 'RenderingCancelledException') setError(String(e));
     }
   }, [currentPage, scale]);
 
   useEffect(() => {
     if (!loading && !error) renderPage();
+    return () => { renderSequence.current++; renderTask.current?.cancel(); };
   }, [loading, error, renderPage]);
 
   return (
@@ -97,7 +109,7 @@ export function PdfPreview({ path }: Props) {
       <div style={{ flex: 1, overflow: 'auto', display: 'flex', justifyContent: 'center', background: 'var(--deep)', padding: 16 }}>
         {loading && <div style={{ color: 'var(--t3)', padding: 24 }}>Loading PDF...</div>}
         {error && <div style={{ color: 'var(--red)', padding: 24, fontSize: 12 }}>{error}</div>}
-        {!loading && !error && <canvas ref={canvasRef} style={{ maxWidth: '100%', height: 'auto' }} />}
+        <canvas ref={canvasRef} style={{ maxWidth: '100%', height: 'auto', display: error ? 'none' : 'block', opacity: loading ? 0.6 : 1 }} />
       </div>
     </div>
   );

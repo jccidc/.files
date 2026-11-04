@@ -17,7 +17,18 @@ fn sessions() -> &'static Mutex<HashMap<String, PtySession>> {
 }
 
 #[tauri::command]
-pub fn spawn_pty(
+pub async fn spawn_pty(
+    app: tauri::AppHandle,
+    id: String,
+    shell: String,
+    rows: u16,
+    cols: u16,
+    cwd: Option<String>,
+) -> Result<(), String> {
+    crate::utils::background::run("spawn_pty", move || spawn_pty_blocking(app, id, shell, rows, cols, cwd)).await
+}
+
+fn spawn_pty_blocking(
     app: tauri::AppHandle,
     id: String,
     shell: String,
@@ -115,10 +126,10 @@ pub fn resize_pty(id: String, rows: u16, cols: u16) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn kill_pty(id: String) -> Result<(), String> {
-    let mut map = sessions().lock().map_err(|e| e.to_string())?;
-    if let Some(mut session) = map.remove(&id) {
-        let _ = session.child.kill();
-    }
-    Ok(())
+pub async fn kill_pty(id: String) -> Result<(), String> {
+    crate::utils::background::run("kill_pty", move || {
+        let session = sessions().lock().map_err(|e| e.to_string())?.remove(&id);
+        if let Some(mut session) = session { let _ = session.child.kill(); }
+        Ok(())
+    }).await
 }

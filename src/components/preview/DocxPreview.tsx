@@ -5,6 +5,7 @@ import DOMPurify from 'dompurify';
 
 interface Props {
   path: string;
+  version?: string;
 }
 
 function base64ToArrayBuffer(base64: string): ArrayBuffer {
@@ -16,7 +17,7 @@ function base64ToArrayBuffer(base64: string): ArrayBuffer {
   return bytes.buffer;
 }
 
-export function DocxPreview({ path }: Props) {
+export function DocxPreview({ path, version }: Props) {
   const [html, setHtml] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -25,7 +26,6 @@ export function DocxPreview({ path }: Props) {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    setHtml(null);
 
     readFileBytes(path)
       .then((b64) => {
@@ -41,9 +41,9 @@ export function DocxPreview({ path }: Props) {
       .finally(() => { if (!cancelled) setLoading(false); });
 
     return () => { cancelled = true; };
-  }, [path]);
+  }, [path, version]);
 
-  if (loading) {
+  if (loading && html === null) {
     return <div style={{ color: 'var(--t3)', padding: 16, textAlign: 'center' }}>Loading...</div>;
   }
 

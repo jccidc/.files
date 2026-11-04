@@ -10,7 +10,7 @@ use std::os::windows::process::CommandExt;
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 // ---- Cloud Mount Cache ----
-// Avoids spawning PowerShell for .lnk resolution on every 5s drive poll
+// Shared by sidebar discovery and drive polling; only one refresh at a time.
 
 static CLOUD_CACHE: Mutex<Option<(Instant, Vec<CloudMount>)>> = Mutex::new(None);
 const CLOUD_CACHE_TTL: Duration = Duration::from_secs(60);
@@ -98,7 +98,11 @@ pub async fn github_list_repos(pat: String, page: u32) -> Result<Vec<GitHubRepo>
 // ---- Find Local Repo ----
 
 #[tauri::command]
-pub fn find_local_repo(name: String) -> Option<String> {
+pub async fn find_local_repo(name: String) -> Result<Option<String>, String> {
+    crate::utils::background::run("find_local_repo", move || Ok(find_local_repo_blocking(name))).await
+}
+
+pub(crate) fn find_local_repo_blocking(name: String) -> Option<String> {
     let user_profile = std::env::var("USERPROFILE").unwrap_or_default();
 
     // 1. Check exact known paths first (fast path)
@@ -208,10 +212,11 @@ fn repo_remote_matches(repo_path: &Path, name: &str) -> bool {
 // ---- Cloud Mount Detection ----
 
 /// Skip Google Drive virtual filesystem roots (contain only .lnk files and "Computers" dir)
-fn is_gdfs_root(path: &Path) -> bool {
+pub(crate) fn is_gdfs_root(path: &Path) -> bool {
     if let Ok(entries) = std::fs::read_dir(path) {
         let names: Vec<String> = entries
             .filter_map(|e| e.ok())
+            .take(6)
             .map(|e| e.file_name().to_string_lossy().to_string())
             .collect();
         // GDFS root typically has "My Drive" (or "My Drive.lnk") and "Computers"
@@ -233,10 +238,12 @@ fn resolve_lnk(path: &Path) -> Option<String> {
         "$sh = New-Object -ComObject WScript.Shell; $sc = $sh.CreateShortcut('{}'); $sc.TargetPath",
         escaped
     );
-    let output = std::process::Command::new("powershell")
+    let output = crate::utils::process::output_with_timeout(
+        std::process::Command::new("powershell")
         .args(["-NoProfile", "-Command", &script])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
+        .creation_flags(CREATE_NO_WINDOW),
+        std::time::Duration::from_secs(15),
+    )
         .ok()?;
     if output.status.success() {
         let target = String::from_utf8_lossy(&output.stdout).trim().to_string();
@@ -248,22 +255,23 @@ fn resolve_lnk(path: &Path) -> Option<String> {
 }
 
 #[tauri::command]
-pub fn detect_cloud_mounts() -> Vec<CloudMount> {
-    // Return cached result if fresh
-    if let Ok(guard) = CLOUD_CACHE.lock() {
-        if let Some((ts, ref cached)) = *guard {
-            if ts.elapsed() < CLOUD_CACHE_TTL {
-                return cached.clone();
-            }
+pub async fn detect_cloud_mounts() -> Result<Vec<CloudMount>, String> {
+    crate::utils::background::run("detect_cloud_mounts", move || Ok(detect_cloud_mounts_blocking())).await
+}
+
+pub(crate) fn detect_cloud_mounts_blocking() -> Vec<CloudMount> {
+    // This lock is only taken on blocking workers, never on the UI thread.
+    // Hold it through discovery so simultaneous startup requests share one scan.
+    let mut guard = CLOUD_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((ts, ref cached)) = *guard {
+        if ts.elapsed() < CLOUD_CACHE_TTL {
+            return cached.clone();
         }
     }
 
     let result = detect_cloud_mounts_inner();
 
-    // Store in cache
-    if let Ok(mut guard) = CLOUD_CACHE.lock() {
-        *guard = Some((Instant::now(), result.clone()));
-    }
+    *guard = Some((Instant::now(), result.clone()));
 
     result
 }

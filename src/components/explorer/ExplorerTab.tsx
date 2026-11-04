@@ -1,4 +1,6 @@
 import { useEffect, useState, useRef, useCallback, useMemo } from 'react';
+import { matchesFileName } from '../../utils/fileFilter';
+import { resolveExternalDropTarget } from '../../utils/dropTarget';
 import { createPortal } from 'react-dom';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { useVirtualScroll } from '../../hooks/useVirtualScroll';
@@ -718,11 +720,17 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
   // Per-tab state selectors
   const tabState = store((s) => s.tabStates[tabId]);
   const currentPath = tabState?.currentPath ?? 'C:\\';
-  const entries = tabState?.entries ?? [];
+  const [flatEntries, setFlatEntries] = useState<FileEntry[]>([]);
   const selectedPaths = tabState?.selectedPaths ?? new Set<string>();
   const loading = tabState?.loading ?? false;
   const error = tabState?.error ?? null;
   const viewMode = tabState?.viewMode ?? 'list';
+  const entries = viewMode === 'flat' ? flatEntries : (tabState?.entries ?? []);
+  const ownsCommands = () => {
+    if (!panelId) return store.getState().activeTabId === tabId;
+    const panels = usePanelsStore.getState();
+    return panels.focusedPanelId === panelId && panels.panels[panelId]?.activeTabId === tabId;
+  };
 
   // Per-tab actions (bound to tabId)
   const navigate = useCallback((path: string) => { setFilterText(''); store.getState().navigate(tabId, path); }, [tabId]);
@@ -801,7 +809,6 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
   const focusedIndex = useRef<number>(-1);
   const slowClickTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const slowClickPath = useRef<string | null>(null);
-  const watcherIdRef = useRef(tab.id);
 
   // Column system
   const [visibleCols, setVisibleCols] = useState<ColumnId[]>(() => {
@@ -922,14 +929,7 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
     }
     // Text filter
     if (filterText) {
-      const name = e.name.toLowerCase();
-      const filter = filterText.toLowerCase().trim();
-      // Support wildcards: *.mp4, Ca*, *.txt, photo*
-      if (filter.includes('*')) {
-        const regex = new RegExp('^' + filter.replace(/\./g, '\\.').replace(/\*/g, '.*') + '$', 'i');
-        return regex.test(e.name);
-      }
-      return name.includes(filter);
+      return matchesFileName(e.name, filterText);
     }
     return true;
   }), [sortedEntriesRaw, tagFilter, filterText, fileTags]);
@@ -1085,71 +1085,76 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
 
   // External drop handler (files dragged from Explorer/other apps INTO .files)
   useEffect(() => {
+    let disposed = false;
     let unlisten: (() => void) | undefined;
     import('../../api/dragdrop').then(({ onExternalDrop }) => {
-      onExternalDrop((event) => {
-        if (event.type === 'drop' && event.paths.length > 0) {
-          // Copy dropped files into current directory
-          import('../../api/shell').then(({ copyFiles }) => {
-            copyFiles(event.paths, currentPath).then(() => refresh()).catch(() => {});
-          });
-        }
-      }).then((fn) => { unlisten = fn; });
+      return onExternalDrop((event) => {
+        if (disposed || isModalOpen() || !rootRef.current) return false;
+        const destination = resolveExternalDropTarget(rootRef.current, event.position, currentPath);
+        if (!destination) return false;
+        void (async () => {
+          try {
+            let saved: string[];
+            if (event.token) {
+              const { saveVirtualDrop } = await import('../../api/dragdrop');
+              saved = await saveVirtualDrop(event.token, destination);
+            } else {
+              if (event.paths.length === 0) return;
+              const { copyFilesWithProgress } = await import('../../api/fileOps');
+              const result = await copyFilesWithProgress(crypto.randomUUID(), event.paths, destination, 'rename_all');
+              saved = result.created_paths;
+              if (result.cancelled) throw new Error('Copy cancelled; completed files remain in the destination');
+            }
+            // Do not steal selection if the user navigated while the copy ran.
+            if (store.getState().tabStates[tabId]?.currentPath === destination) setSelected(new Set(saved));
+          } catch (error) { setOpError(`Drop failed: ${String(error)}`); }
+          finally { refresh(); }
+        })();
+        return true;
+      });
+    }).then((fn) => { if (disposed) fn(); else unlisten = fn; }).catch((error) => {
+      if (!disposed) setOpError(`Could not initialize file drops: ${String(error)}`);
     });
-    return () => { if (unlisten) unlisten(); };
-  }, [currentPath]);
+    return () => { disposed = true; unlisten?.(); };
+  }, [currentPath, tabId, refresh, setSelected]);
 
   // File watcher (debounced heavily to avoid OneDrive/cloud sync blinking)
   const watcherDebounce = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const silentRefresh = useCallback(async () => {
-    // Refresh entries without setting loading:true (prevents UI blink)
-    // Read the CURRENT path from the store, not from the closure (which may be stale)
-    const tab = useExplorerStore.getState().tabStates[tabId];
-    if (!tab) return;
-    const pathToRefresh = tab.currentPath;
-    const showHidden = useSettingsStore.getState().settings.show_hidden;
-    try {
-      const listing = await readDir(pathToRefresh, showHidden);
-      // Only update if we're still on the same path (user might have navigated away)
-      const currentTab = useExplorerStore.getState().tabStates[tabId];
-      if (currentTab?.currentPath !== pathToRefresh) return;
-      useExplorerStore.setState((s) => {
-        const t = s.tabStates[tabId];
-        if (!t || t.currentPath !== pathToRefresh) return s;
-        return {
-          tabStates: {
-            ...s.tabStates,
-            [tabId]: { ...t, entries: listing.entries },
-          },
-        };
-      });
-    } catch {}
-  }, [tabId]);
+  const silentRefresh = useCallback(() => useExplorerStore.getState().refresh(tabId, true), [tabId]);
 
   useEffect(() => {
-    // Don't watch special paths or drive roots (causes excessive events)
+    // Each registration owns its ID so a delayed old watch cannot replace a new one.
     if (currentPath === 'this-pc' || currentPath === 'recycle-bin' || currentPath.length <= 3) return;
-    const id = watcherIdRef.current;
+    const id = `explorer-${crypto.randomUUID()}`;
+    let disposed = false;
     let unlisten: (() => void) | undefined;
-    watchDir(id, currentPath).catch(() => {});
-    onFsChange(id, () => {
-      clearTimeout(watcherDebounce.current);
-      watcherDebounce.current = setTimeout(() => silentRefresh(), 1500);
-    }).then((fn) => { unlisten = fn; });
-    return () => {
-      clearTimeout(watcherDebounce.current);
-      unwatchDir(id).catch(() => {});
-      if (unlisten) unlisten();
+    const start = async () => {
+      unlisten = await onFsChange(id, () => {
+        if (disposed) return;
+        clearTimeout(watcherDebounce.current);
+        watcherDebounce.current = setTimeout(() => { if (!disposed) void silentRefresh(); }, 1500);
+      });
+      if (disposed) { unlisten(); return; }
+      await watchDir(id, currentPath);
+      if (disposed) await unwatchDir(id);
     };
-  }, [currentPath]);
+    void start().catch(() => { unlisten?.(); });
+    return () => {
+      disposed = true;
+      clearTimeout(watcherDebounce.current);
+      unlisten?.();
+      void unwatchDir(id).catch(() => {});
+    };
+  }, [currentPath, silentRefresh]);
 
   // Space bar quick preview
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      if (isModalOpen() || e.defaultPrevented || !ownsCommands()) return;
       // Don't hijack space while typing (e.g. inline rename input)
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-      if (e.key === ' ' && !previewEntry && selectedPaths.size === 1) {
+      if (e.key === ' ' && !filterText && !previewEntry && selectedPaths.size === 1) {
         e.preventDefault();
         const path = [...selectedPaths][0];
         const entry = entries.find((en) => en.path === path);
@@ -1158,7 +1163,7 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [selectedPaths, entries, previewEntry]);
+  }, [selectedPaths, entries, previewEntry, filterText]);
 
   // Auto-clear the rename error toast after 5s
   useEffect(() => {
@@ -1181,12 +1186,13 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
       const path = [...selectedPaths][0];
       const entry = entries.find((e) => e.path === path);
       if (entry) followSelection(entry);
-    }
+    } else if (selectedPaths.size === 0) followSelection(null);
   }, [selectedPaths, entries, followSelection, panelId, tabId]);
 
   // Keyboard shortcuts: Delete, F2, Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+Shift+N, Shift+Delete
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      if (isModalOpen()) return;
       // Don't intercept if user is typing in an input/textarea
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
@@ -1207,7 +1213,7 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
       // Ctrl+A — select all
       if (e.ctrlKey && !e.shiftKey && e.key === 'a') {
         e.preventDefault();
-        store.getState().selectAll(tabId);
+          setSelected(new Set(sortedEntries.map(entry => entry.path)));
         return;
       }
 
@@ -1220,10 +1226,7 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
         if (selectedPaths.size > 0) {
           e.preventDefault();
           const paths = [...selectedPaths];
-          store.getState().copyPaths(paths);
-          import('../../api/clipboard').then(({ clipboardCopyFiles }) => {
-            clipboardCopyFiles(paths).catch(() => {});
-          });
+          void copyToClipboard(paths, false);
         }
         return;
       }
@@ -1236,10 +1239,7 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
         if (selectedPaths.size > 0) {
           e.preventDefault();
           const paths = [...selectedPaths];
-          store.getState().cutPaths(paths);
-          import('../../api/clipboard').then(({ clipboardCutFiles }) => {
-            clipboardCutFiles(paths).catch(() => {});
-          });
+          void copyToClipboard(paths, true);
         }
         return;
       }
@@ -1255,20 +1255,14 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
       if (e.ctrlKey && !e.shiftKey && e.key === 'z') {
         e.preventDefault();
         import('../../stores/undo').then(async ({ useUndoStore }) => {
-          const op = useUndoStore.getState().pop();
+          const op = useUndoStore.getState().peek();
           if (!op) return;
-          const { deleteToTrash: trash } = await import('../../api/shell');
-          const { moveFiles: mv } = await import('../../api/shell');
           try {
-            if (op.type === 'copy' || op.type === 'create') {
-              // Undo copy/create = delete the created files
-              await trash(op.createdPaths);
-            } else if (op.type === 'move') {
-              // Undo move = move them back
-              await mv(op.createdPaths, op.originalSources[0]?.replace(/[/\\][^/\\]+$/, '') || 'C:\\');
-            }
+            const { invoke } = await import('@tauri-apps/api/core');
+            await invoke('undo_file_op', { opId: op.id });
+            if (useUndoStore.getState().peek()?.id === op.id) useUndoStore.getState().pop();
             refresh();
-          } catch {}
+          } catch (error) { setOpError(`Undo failed: ${String(error)}`); }
         });
         return;
       }
@@ -1397,6 +1391,7 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
   useEffect(() => {
     let clearTimer: ReturnType<typeof setTimeout>;
     const handler = (e: KeyboardEvent) => {
+      if (isModalOpen() || e.defaultPrevented || !ownsCommands()) return;
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
       if (e.ctrlKey || e.altKey || e.metaKey) return;
@@ -1416,6 +1411,9 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
       }
 
       if (e.key.length !== 1) return; // Only printable characters
+      // Space starts Quick Preview, not an invisible filter. Listener order can
+      // change after selection updates, so do not rely on preventDefault alone.
+      if (e.key === ' ' && !filterText) return;
       e.preventDefault();
 
       const newFilter = filterText + e.key;
@@ -1600,6 +1598,15 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
     }
   };
 
+  const copyToClipboard = async (paths: string[], cut: boolean) => {
+    try {
+      const { clipboardCopyFiles, clipboardCutFiles } = await import('../../api/clipboard');
+      await (cut ? clipboardCutFiles(paths) : clipboardCopyFiles(paths));
+      if (cut) store.getState().cutPaths(paths);
+      else store.getState().copyPaths(paths);
+    } catch (error) { setOpError(`Clipboard failed: ${String(error)}`); }
+  };
+
   const handleNewFolder = useCallback(async () => {
     const { createFolder } = await import('../../api/filesystem');
     const baseName = 'New folder';
@@ -1624,6 +1631,20 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
 
   // Conflict dialog state
   const [pendingConflicts, setPendingConflicts] = useState<{ conflicts: any[]; files: string[]; isCut: boolean; fromSys: boolean } | null>(null);
+  const [pendingArchive, setPendingArchive] = useState<{ path: string; dest?: string; conflicts: any[] } | null>(null);
+  const extractWithConflicts = async (path: string, dest?: string, resolution = 'ask') => {
+    try {
+      const { extractArchive } = await import('../../api/archive');
+      await extractArchive(path, dest, resolution);
+      const { useUndoStore } = await import('../../stores/undo');
+      useUndoStore.getState().clear();
+    } catch (error) {
+      const message = String(error);
+      if (message.startsWith('EXTRACT_CONFLICT:')) {
+        setPendingArchive({ path, dest, conflicts: JSON.parse(message.slice('EXTRACT_CONFLICT:'.length)) });
+      } else setOpError(`Extract failed: ${message}`);
+    } finally { refresh(); }
+  };
 
   const handlePasteWithConflicts = useCallback(async () => {
     const now = Date.now();
@@ -1661,10 +1682,10 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
         setPendingConflicts({ conflicts, files, isCut, fromSys });
         return; // Wait for user to resolve via ConflictDialog
       }
-    } catch {}
+    } catch (error) { setOpError(`Unable to check destination: ${String(error)}`); return; }
 
-    // No conflicts — proceed directly with progress
-    executePaste(files, isCut, 'replace_all', fromSys);
+    // Preserve any destination created after preflight instead of overwriting it.
+    executePaste(files, isCut, 'rename_all', fromSys);
   }, [currentPath]);
 
   const executePaste = useCallback(async (files: string[], isCut: boolean, resolution: string, fromSys: boolean) => {
@@ -1677,19 +1698,22 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
 
       // Record for undo
       const { useUndoStore } = await import('../../stores/undo');
-      useUndoStore.getState().push({
+      if (result.undo_safe && result.created_paths.length) useUndoStore.getState().push({
         id: opId,
         type: isCut ? 'move' : 'copy',
         description: `${isCut ? 'Moved' : 'Copied'} ${files.length} item(s)`,
         createdPaths: result.created_paths,
-        originalSources: files,
+        originalSources: result.completed_sources,
         dest: currentPath,
         timestamp: Date.now(),
       });
+      else useUndoStore.getState().clear();
+      if (result.cancelled) setOpError('Operation cancelled. Completed items remain; clipboard retained.');
+      else if (!result.undo_safe) setOpError('Operation completed. Replacements/merges cannot be undone.');
 
       // Clear the clipboard after a cut-paste (like Explorer) — the sources no
       // longer exist, so a repeat paste would only throw bogus conflict dialogs
-      if (isCut) {
+      if (isCut && !result.cancelled && result.skipped.length === 0) {
         store.getState().copyPaths([]);
         if (fromSys) {
           const { clipboardClear } = await import('../../api/clipboard');
@@ -1699,6 +1723,9 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
     } catch (e) {
       // ProgressPanel shows the failure via the file-op-done event
       console.error('Paste failed:', e);
+      setOpError(`Paste failed: ${String(e)}`);
+      const { useUndoStore } = await import('../../stores/undo');
+      useUndoStore.getState().clear();
     } finally {
       // Refresh either way — a failed move may still have moved some items
       refresh();
@@ -1708,6 +1735,7 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
   // Ctrl+V paste — WebView2 swallows keydown for Ctrl+V, so listen for the 'paste' event instead
   useEffect(() => {
     const pasteHandler = (e: ClipboardEvent) => {
+      if (isModalOpen()) return;
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
       // Document-level listener, one copy per mounted panel — only the focused
@@ -1790,6 +1818,8 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
       }}
     >
       <Toolbar
+        onPaste={handlePasteWithConflicts}
+        onCopy={(paths, cut) => { void copyToClipboard(paths, cut); }}
         tabId={tabId}
         onRename={() => { if (selectedPaths.size === 1) setRenamingPath([...selectedPaths][0]); }}
         onDelete={() => {
@@ -1813,7 +1843,7 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
       <div
         ref={headerRef}
         style={{
-          display: 'grid', gridTemplateColumns: colWidths,
+          display: viewMode === 'list' ? 'grid' : 'none', gridTemplateColumns: colWidths,
           borderBottom: '1px solid var(--border)', background: 'var(--base)',
           overflowX: 'hidden',
         }}
@@ -1891,7 +1921,7 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
       )}
 
       {/* File list */}
-      {currentPath !== 'this-pc' && currentPath !== 'recycle-bin' && loading && <div style={{ padding: 24, color: 'var(--t3)', textAlign: 'center', flex: 1 }}>Loading...</div>}
+      {currentPath !== 'this-pc' && currentPath !== 'recycle-bin' && loading && viewMode !== 'columns' && <div style={{ padding: 24, color: 'var(--t3)', textAlign: 'center', flex: 1 }}>Loading...</div>}
       {currentPath !== 'this-pc' && currentPath !== 'recycle-bin' && error && <div style={{ padding: 24, color: 'var(--red)', textAlign: 'center', flex: 1 }}>{error}</div>}
       {currentPath !== 'this-pc' && currentPath !== 'recycle-bin' && !loading && !error && viewMode === 'list' && (
         <div
@@ -2008,11 +2038,23 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
       )}
 
       {/* Miller Columns */}
-      {currentPath !== 'this-pc' && currentPath !== 'recycle-bin' && !loading && !error && viewMode === 'columns' && (
+      {currentPath !== 'this-pc' && currentPath !== 'recycle-bin' && viewMode === 'columns' && (
         <MillerColumns
           initialPath={currentPath}
-          onNavigate={navigate}
+          activeEntries={sortedEntries}
+          selectedPaths={selectedPaths}
+          filterText={filterText}
+          refreshToken={fsVersion}
+          renamingPath={renamingPath}
+          onRenameDone={handleRenameDone}
+          onNavigate={async path => { setFilterText(''); await store.getState().navigate(tabId, path, true); }}
           onOpenFile={handleDoubleClick}
+          onSelect={(entry, event) => {
+            const index = store.getState().getTab(tabId).entries.findIndex(e => e.path === entry.path);
+            if (event.ctrlKey || event.shiftKey) handleRowClick(entry, index, event);
+            else setSelected(new Set([entry.path]));
+            followSelection(entry);
+          }}
           onContextMenu={(e, entry) => openCtxMenu(e, entry)}
         />
       )}
@@ -2047,6 +2089,12 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
       {currentPath !== 'this-pc' && currentPath !== 'recycle-bin' && !loading && !error && viewMode === 'flat' && (
         <FlatView
           rootPath={currentPath}
+          entries={sortedEntries}
+          onEntries={setFlatEntries}
+          selectedPaths={selectedPaths}
+          onRowClick={handleRowClick}
+          filterText={filterText}
+          onFilterChange={setFilterText}
           onDoubleClick={handleDoubleClick}
           onContextMenu={(e, entry) => openCtxMenu(e, entry)}
           renamingPath={renamingPath}
@@ -2116,9 +2164,18 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
         <ContextMenu
           x={ctxMenu.x} y={ctxMenu.y} entry={ctxMenu.entry}
           onClose={() => setCtxMenu(null)}
+          onRename={(entry) => {
+            setSelected(new Set([entry.path]));
+            setRenamingPath(entry.path);
+          }}
+          onDelete={(paths) => {
+            deleteToTrash(paths).then(() => refresh()).catch((error) => setOpError(`Delete failed: ${String(error)}`));
+          }}
           onOpen={(entry) => { if (entry.is_dir) navigate(entry.path); }}
           onCopyPath={handleCopyPath}
           onRefresh={refresh}
+          showHidden={showHidden}
+          onToggleHidden={() => { updateSettings({ show_hidden: !showHidden }); setTimeout(refresh, 0); }}
           onNewTerminal={handleNewTerminal}
           onNewFolder={handleNewFolder}
           onNewFile={async () => {
@@ -2143,16 +2200,10 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
           }}
           onPinToQuickAccess={handlePinToggle}
           isPinned={isPathPinned}
-          onCut={(paths) => {
-            useExplorerStore.getState().cutPaths(paths);
-            import('../../api/clipboard').then(({ clipboardCutFiles }) => clipboardCutFiles(paths).catch(() => {}));
-          }}
-          onCopy={(paths) => {
-            useExplorerStore.getState().copyPaths(paths);
-            import('../../api/clipboard').then(({ clipboardCopyFiles }) => clipboardCopyFiles(paths).catch(() => {}));
-          }}
+          onCut={(paths) => { void copyToClipboard(paths, true); }}
+          onCopy={(paths) => { void copyToClipboard(paths, false); }}
           onPaste={() => handlePasteWithConflicts()}
-          canPaste={useExplorerStore.getState().clipboardPaths.length > 0}
+          canPaste={true}
           selectedCount={selectedPaths.size}
           onProperties={(path) => setPropertiesPath(path)}
           gitFileStatus={ctxMenu.entry ? gitStatusMap.get(ctxMenu.entry.name) || null : null}
@@ -2188,15 +2239,9 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
             refresh();
           }}
           onExtract={async (path, dest) => {
-            const { extractArchive } = await import('../../api/archive');
             // '__current__' means extract into the current directory
             const extractDest = dest === '__current__' ? currentPath : undefined;
-            try {
-              await extractArchive(path, extractDest);
-            } catch (e) {
-              setOpError(`Extract failed: ${String(e)}`);
-            }
-            refresh();
+            await extractWithConflicts(path, extractDest);
           }}
           onCreateShortcut={async (path) => {
             const { createShortcut } = await import('../../api/contextOps');
@@ -2220,6 +2265,11 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
       )}
 
       {/* Conflict Dialog */}
+      {pendingArchive && <ConflictDialog conflicts={pendingArchive.conflicts} onCancel={() => setPendingArchive(null)} onResolve={resolution => {
+        const { path, dest } = pendingArchive;
+        setPendingArchive(null);
+        void extractWithConflicts(path, dest, resolution);
+      }} />}
       {pendingConflicts && (
         <ConflictDialog
           conflicts={pendingConflicts.conflicts}
@@ -2239,3 +2289,4 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
     </div>
   );
 }
+import { isModalOpen } from '../../hooks/useModalScope';

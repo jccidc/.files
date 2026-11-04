@@ -126,6 +126,8 @@ pub struct AppSettings {
     #[serde(default)]
     pub hidden_sidebar_folders: Vec<String>,
     #[serde(default)]
+    pub hidden_sidebar_sections: Vec<String>,
+    #[serde(default)]
     pub column_order: Vec<String>,
     #[serde(default = "default_file_tags")]
     pub file_tags: serde_json::Value,
@@ -226,6 +228,7 @@ impl Default for AppSettings {
             weather_zip: String::new(),
             weather_unit: default_weather_unit(),
             hidden_sidebar_folders: Vec::new(),
+            hidden_sidebar_sections: Vec::new(),
             column_order: Vec::new(),
             file_tags: default_file_tags(),
             folder_views: default_json_object(),

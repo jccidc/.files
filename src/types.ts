@@ -153,6 +153,7 @@ export interface AppSettings {
   weather_zip: string;
   weather_unit: string;
   hidden_sidebar_folders: string[];
+  hidden_sidebar_sections: string[];
   column_order: string[];
   file_tags: Record<string, string>;  // normalized path -> TagId
   folder_views: Record<string, FolderViewPref>;  // normalized path -> per-folder sort/view override

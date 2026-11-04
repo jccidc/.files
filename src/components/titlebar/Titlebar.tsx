@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { useLayoutStore } from '../../stores/layout';
+import { useSettingsStore } from '../../stores/settings';
 
 function WeatherWidget() {
   const [weather, setWeather] = useState<{ temp: string; condition: string; icon: string } | null>(null);
@@ -63,21 +64,23 @@ function WeatherWidget() {
 
 // ---- Flip Clock ----
 
-function FlipDigit({ value, prev }: { value: string; prev: string }) {
+export function FlipDigit({ value, prev }: { value: string; prev: string }) {
   const [flipping, setFlipping] = useState(false);
 
   useEffect(() => {
     if (value !== prev) {
       setFlipping(true);
-      const t = setTimeout(() => setFlipping(false), 500);
+      const t = setTimeout(() => setFlipping(false), 300);
       return () => clearTimeout(t);
     }
+    setFlipping(false);
   }, [value, prev]);
 
   const digitStyle: React.CSSProperties = {
     position: 'relative',
     width: 14,
     height: 20,
+    flexShrink: 0,
     background: 'var(--deep)',
     borderRadius: 2,
     overflow: 'hidden',
@@ -87,6 +90,8 @@ function FlipDigit({ value, prev }: { value: string; prev: string }) {
     fontSize: 13,
     fontWeight: 700,
     fontFamily: "'JetBrains Mono', monospace",
+    lineHeight: '20px',
+    fontVariantNumeric: 'tabular-nums',
     color: 'var(--t1)',
     boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.05), 0 1px 2px rgba(0,0,0,0.3)',
   };
@@ -100,39 +105,46 @@ function FlipDigit({ value, prev }: { value: string; prev: string }) {
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
-    ...(top ? { top: 0, borderBottom: '0.5px solid var(--border)' } : { bottom: 0 }),
+    ...(top ? { top: 0 } : { bottom: 0 }),
+  });
+
+  // Both clipping windows show the same 20px line box. Percentage translations
+  // of independently centered glyphs overlap or separate the halves as fonts scale.
+  const glyphStyle = (top: boolean): React.CSSProperties => ({
+    position: 'absolute', left: 0, right: 0,
+    height: 20, lineHeight: '20px', textAlign: 'center',
+    ...(top ? { top: 0 } : { bottom: 0 }),
   });
 
   return (
-    <div style={digitStyle}>
+    <div style={digitStyle} aria-hidden="true" data-flip-digit={value}>
       <div style={halfStyle(true)}>
-        <span style={{ transform: 'translateY(25%)' }}>{value}</span>
+        <span style={glyphStyle(true)}>{value}</span>
       </div>
       <div style={halfStyle(false)}>
-        <span style={{ transform: 'translateY(-25%)' }}>{value}</span>
+        <span style={glyphStyle(false)}>{value}</span>
       </div>
       {flipping && (
-        <div style={{
+        <div className="clock-flip-leaf" style={{
           position: 'absolute', left: 0, right: 0, top: 0, height: '50%',
           overflow: 'hidden', transformOrigin: 'bottom',
-          animation: 'flip-top 0.3s ease-in forwards',
+          animation: 'flip-top 0.15s ease-in forwards',
           zIndex: 2, background: 'var(--deep)', borderRadius: '2px 2px 0 0',
           display: 'flex', alignItems: 'center', justifyContent: 'center',
-          borderBottom: '0.5px solid var(--border)',
         }}>
-          <span style={{ transform: 'translateY(25%)' }}>{prev}</span>
+          <span style={glyphStyle(true)}>{prev}</span>
         </div>
       )}
       {flipping && (
-        <div style={{
+        <div className="clock-flip-leaf" style={{
           position: 'absolute', left: 0, right: 0, bottom: 0, height: '50%',
           overflow: 'hidden', transformOrigin: 'top',
-          animation: 'flip-bottom 0.3s ease-out 0.15s forwards',
+          animation: 'flip-bottom 0.15s ease-out 0.15s forwards',
           zIndex: 2, background: 'var(--deep)', borderRadius: '0 0 2px 2px',
           display: 'flex', alignItems: 'center', justifyContent: 'center',
           opacity: 0,
         }}>
-          <span style={{ transform: 'translateY(-25%)' }}>{value}</span>
+          <span style={glyphStyle(false)}>{value}</span>
         </div>
       )}
     </div>
@@ -147,7 +159,10 @@ function SpotifyWidget() {
   const [track, setTrack] = useState<{ artist: string; title: string; playing: boolean } | null>(null);
 
   useEffect(() => {
+    let pending = false;
     const fetchSpotify = async () => {
+      if (pending) return;
+      pending = true;
       try {
         const { invoke } = await import('@tauri-apps/api/core');
         const [artist, title, playing] = await invoke<[string, string, boolean]>('get_spotify_status');
@@ -157,6 +172,7 @@ function SpotifyWidget() {
           setTrack(null);
         }
       } catch { setTrack(null); }
+      finally { pending = false; }
     };
     fetchSpotify();
     const interval = setInterval(fetchSpotify, 5000);
@@ -239,12 +255,16 @@ function SystemStatsWidget() {
   const [stats, setStats] = useState<{ cpu: number; ramUsed: number; ramTotal: number; battery: number | null } | null>(null);
 
   useEffect(() => {
+    let pending = false;
     const fetchStats = async () => {
+      if (pending) return;
+      pending = true;
       try {
         const { invoke } = await import('@tauri-apps/api/core');
         const [cpu, ramUsed, ramTotal, battery] = await invoke<[number, number, number, number | null]>('get_system_stats');
         setStats({ cpu, ramUsed, ramTotal, battery });
       } catch {}
+      finally { pending = false; }
     };
     fetchStats();
     const interval = setInterval(fetchStats, 10000);
@@ -499,20 +519,10 @@ export function TitlebarWidgets() {
   );
 }
 
-function FlipClock() {
+export function FlipClock() {
   const [time, setTime] = useState(() => new Date());
   const [prevTime, setPrevTime] = useState(() => new Date());
-  const [is24h, setIs24h] = useState(false);
-
-  useEffect(() => {
-    import('../../stores/settings').then(({ useSettingsStore }) => {
-      const fmt = useSettingsStore.getState().settings.clock_format;
-      if (fmt === '24h') setIs24h(true);
-      useSettingsStore.subscribe((s) => {
-        setIs24h(s.settings.clock_format === '24h');
-      });
-    });
-  }, []);
+  const is24h = useSettingsStore((state) => state.settings.clock_format === '24h');
 
   useEffect(() => {
     const tick = setInterval(() => {
@@ -542,7 +552,7 @@ function FlipClock() {
   const ps = String(prevTime.getSeconds()).padStart(2, '0');
 
   return (
-    <div style={{
+    <div role="timer" aria-label={`${h}:${m}:${s}${ampm ? ` ${ampm}` : ''}`} style={{
       display: 'flex', alignItems: 'center', gap: 2,
       padding: '0 8px', flexShrink: 0,
     }}>
@@ -555,6 +565,9 @@ function FlipClock() {
           0% { transform: perspective(200px) rotateX(90deg); opacity: 0; }
           50% { opacity: 1; }
           100% { transform: perspective(200px) rotateX(0deg); opacity: 1; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .clock-flip-leaf { display: none; }
         }
       `}</style>
       <FlipDigit value={h[0]} prev={ph[0]} />

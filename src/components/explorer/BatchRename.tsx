@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react';
+import { useModalScope } from '../../hooks/useModalScope';
 import { renameFile } from '../../api/shell';
 import type { FileEntry } from '../../types';
 
@@ -11,6 +12,9 @@ interface BatchRenameProps {
 type RenameMode = 'find-replace' | 'prefix-suffix' | 'numbered';
 
 export function BatchRename({ entries, onClose, onDone }: BatchRenameProps) {
+  const modalRef = useModalScope(true, onClose);
+  const [errors, setErrors] = useState<string[]>([]);
+  const [completed, setCompleted] = useState<Set<string>>(new Set());
   const [mode, setMode] = useState<RenameMode>('find-replace');
   const [find, setFind] = useState('');
   const [replace, setReplace] = useState('');
@@ -49,14 +53,24 @@ export function BatchRename({ entries, onClose, onDone }: BatchRenameProps) {
   const changedCount = previews.filter((p) => p.changed).length;
 
   const handleApply = async () => {
+    const names = previews.map(p => p.newName.toLowerCase());
+    if (new Set(names).size !== names.length) {
+      setErrors(['Multiple files would receive the same name. Adjust the pattern first.']);
+      return;
+    }
     setRunning(true);
+    const failures: string[] = [];
+    const succeeded = new Set(completed);
     for (const p of previews) {
-      if (p.changed) {
-        await renameFile(p.entry.path, p.newName).catch(() => {});
+      if (p.changed && !succeeded.has(p.entry.path)) {
+        try { await renameFile(p.entry.path, p.newName); succeeded.add(p.entry.path); }
+        catch (error) { failures.push(`${p.entry.name}: ${String(error)}`); }
       }
     }
     setRunning(false);
-    onDone();
+    setCompleted(succeeded);
+    setErrors(failures);
+    if (!failures.length) onDone();
   };
 
   const modeBtn = (m: RenameMode, label: string) => (
@@ -81,6 +95,7 @@ export function BatchRename({ entries, onClose, onDone }: BatchRenameProps) {
 
   return (
     <div
+      ref={modalRef} role="dialog" aria-modal="true" aria-label="Batch rename" tabIndex={-1}
       onClick={onClose}
       style={{
         position: 'fixed', inset: 0, zIndex: 999, display: 'flex',
@@ -90,7 +105,7 @@ export function BatchRename({ entries, onClose, onDone }: BatchRenameProps) {
       <div
         onClick={(e) => e.stopPropagation()}
         style={{
-          width: 560, maxHeight: '80vh', background: 'var(--surface)',
+          width: 560, maxWidth: '92vw', maxHeight: '80vh', background: 'var(--surface)',
           border: '1px solid var(--border)', borderRadius: 8, overflow: 'hidden',
           boxShadow: '0 16px 48px rgba(0,0,0,0.5)', display: 'flex', flexDirection: 'column',
         }}
@@ -177,7 +192,7 @@ export function BatchRename({ entries, onClose, onDone }: BatchRenameProps) {
           display: 'flex', justifyContent: 'space-between', alignItems: 'center',
         }}>
           <span style={{ fontSize: 11, color: 'var(--t3)' }}>
-            {changedCount} file{changedCount !== 1 ? 's' : ''} will be renamed
+            {errors.length > 0 ? `${completed.size} renamed. ${errors.join(' | ')}` : `${changedCount} file(s) will be renamed`}
           </span>
           <div style={{ display: 'flex', gap: 8 }}>
             <button onClick={onClose} style={{

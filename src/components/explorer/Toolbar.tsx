@@ -23,6 +23,8 @@ interface ToolbarProps {
   onSearch: () => void;
   tagFilter: TagFilter;
   onTagFilterChange: (f: TagFilter) => void;
+  onPaste: () => void;
+  onCopy: (paths: string[], cut: boolean) => void;
 }
 
 // -- Icon components (14x14, strokeWidth 1.5) --
@@ -401,14 +403,13 @@ function BreadcrumbDropdown({ x, y, items, currentFolder, onSelect, onClose }: {
 
 // -- Component --
 
-export function Toolbar({ tabId, onRename, onDelete, sortField, sortAsc, onSort, filterText, onFilterChange, groupBy, onGroupByChange, onSearch, tagFilter, onTagFilterChange }: ToolbarProps) {
+export function Toolbar({ tabId, onRename, onDelete, sortField, sortAsc, onSort, filterText, onFilterChange, groupBy, onGroupByChange, onSearch, tagFilter, onTagFilterChange, onPaste, onCopy }: ToolbarProps) {
   const tabState = useExplorerStore((s) => s.tabStates[tabId]);
   const currentPath = tabState?.currentPath ?? 'C:\\';
   const canGoBack = tabState?.canGoBack ?? false;
   const canGoForward = tabState?.canGoForward ?? false;
   const selectedPaths = tabState?.selectedPaths ?? new Set<string>();
   const viewMode = tabState?.viewMode ?? 'list';
-  const clipboardPaths = useExplorerStore((s) => s.clipboardPaths);
 
   const navigate = (path: string) => useExplorerStore.getState().navigate(tabId, path);
   const goBack = () => useExplorerStore.getState().goBack(tabId);
@@ -417,9 +418,9 @@ export function Toolbar({ tabId, onRename, onDelete, sortField, sortAsc, onSort,
   const goHome = () => useExplorerStore.getState().goHome(tabId);
   const refreshTab = () => useExplorerStore.getState().refresh(tabId);
   const setViewMode = (mode: ViewMode) => useExplorerStore.getState().setViewMode(tabId, mode);
-  const copyPaths = (paths: string[]) => useExplorerStore.getState().copyPaths(paths);
-  const cutPaths = (paths: string[]) => useExplorerStore.getState().cutPaths(paths);
-  const paste = () => useExplorerStore.getState().paste(tabId);
+  const copyPaths = (paths: string[]) => onCopy(paths, false);
+  const cutPaths = (paths: string[]) => onCopy(paths, true);
+  const paste = onPaste;
   const previewVisible = usePreviewStore((s) => s.panelVisible);
   const togglePreview = usePreviewStore((s) => s.togglePanel);
 
@@ -456,7 +457,7 @@ export function Toolbar({ tabId, onRename, onDelete, sortField, sortAsc, onSort,
 
   const hasSelection = selectedPaths.size > 0;
   const hasSingleSelection = selectedPaths.size === 1;
-  const hasClipboard = clipboardPaths.length > 0;
+  const hasClipboard = true; // Windows clipboard may contain files from another app.
 
   // Sync path value when navigation changes
   useEffect(() => { setPathValue(currentPath); }, [currentPath]);
@@ -472,6 +473,7 @@ export function Toolbar({ tabId, onRename, onDelete, sortField, sortAsc, onSort,
   // Ctrl+L to edit path
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      if (isModalOpen()) return;
       if (e.ctrlKey && e.key === 'l') { e.preventDefault(); setPathValue(useExplorerStore.getState().getTab(tabId).currentPath); setPathEditing(true); }
     };
     window.addEventListener('keydown', handler);
@@ -605,6 +607,21 @@ export function Toolbar({ tabId, onRename, onDelete, sortField, sortAsc, onSort,
     navigate(suggestion.path);
   };
 
+  // Accept whatever gets pasted: quoted paths, file:/// URLs, URL-style
+  // "/D:/My Drive/x" (forward slashes, leading slash, %20) -> "D:\My Drive\x".
+  const normalizeTypedPath = (input: string): string => {
+    let p = input.trim().replace(/^"([\s\S]*)"$/, '$1').replace(/^'([\s\S]*)'$/, '$1').trim();
+    if (/^file:\/\//i.test(p)) {
+      p = p.replace(/^file:\/\/+/i, '');
+      try { p = decodeURIComponent(p); } catch {}
+    } else if (/%[0-9a-f]{2}/i.test(p) && !/\s/.test(p)) {
+      try { p = decodeURIComponent(p); } catch {}
+    }
+    p = p.replace(/^\/+(?=[a-zA-Z]:)/, '');
+    if (/^[a-zA-Z]:/.test(p)) p = p.replace(/\//g, '\\');
+    return p;
+  };
+
   // Explorer parity: submitting a FILE path launches the file and navigates to
   // its folder; anything else is treated as a directory to navigate into.
   const submitPath = async (raw: string) => {
@@ -643,7 +660,7 @@ export function Toolbar({ tabId, onRename, onDelete, sortField, sortAsc, onSort,
       setPathEditing(false);
       setPathSuggestions([]);
       // Strip whitespace and surrounding quotes (Copy Path wraps paths in quotes)
-      const raw = pathValue.trim().replace(/^"([\s\S]*)"$/, '$1').trim();
+      const raw = normalizeTypedPath(pathValue);
       // Recognize special path names
       const val = raw.toLowerCase();
       if (val === 'recycle bin' || val === 'recyclebin' || val === 'trash') {
@@ -1343,3 +1360,4 @@ export function Toolbar({ tabId, onRename, onDelete, sortField, sortAsc, onSort,
     </div>
   );
 }
+import { isModalOpen } from '../../hooks/useModalScope';

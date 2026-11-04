@@ -144,7 +144,11 @@ fn delta_to_string(delta: Delta) -> &'static str {
 // ---- Commands ----
 
 #[tauri::command]
-pub fn git_repo_info(path: String) -> GitRepoInfo {
+pub async fn git_repo_info(path: String) -> Result<GitRepoInfo, String> {
+    crate::utils::background::run("git_repo_info", move || Ok(git_repo_info_blocking(path))).await
+}
+
+pub(crate) fn git_repo_info_blocking(path: String) -> GitRepoInfo {
     match Repository::discover(&path) {
         Ok(repo) => {
             let root = repo
@@ -174,7 +178,11 @@ pub fn git_repo_info(path: String) -> GitRepoInfo {
 }
 
 #[tauri::command]
-pub fn git_status(path: String) -> Result<GitStatusResult, String> {
+pub async fn git_status(path: String) -> Result<GitStatusResult, String> {
+    crate::utils::background::run("git_status", move || git_status_blocking(path)).await
+}
+
+pub(crate) fn git_status_blocking(path: String) -> Result<GitStatusResult, String> {
     let repo = find_repo(&path)?;
     let branch = get_branch_name(&repo);
     let (ahead, behind) = get_ahead_behind(&repo);
@@ -317,7 +325,11 @@ pub fn git_commit(path: String, message: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub fn git_log(path: String, max_count: usize) -> Result<Vec<GitLogEntry>, String> {
+pub async fn git_log(path: String, max_count: usize) -> Result<Vec<GitLogEntry>, String> {
+    crate::utils::background::run("git_log", move || git_log_blocking(path, max_count)).await
+}
+
+pub(crate) fn git_log_blocking(path: String, max_count: usize) -> Result<Vec<GitLogEntry>, String> {
     let repo = find_repo(&path)?;
     let mut revwalk = repo.revwalk().map_err(|e| e.to_string())?;
     revwalk.push_head().map_err(|e| e.to_string())?;
@@ -347,7 +359,11 @@ pub fn git_log(path: String, max_count: usize) -> Result<Vec<GitLogEntry>, Strin
 }
 
 #[tauri::command]
-pub fn git_diff(path: String, staged: bool) -> Result<GitDiffResult, String> {
+pub async fn git_diff(path: String, staged: bool) -> Result<GitDiffResult, String> {
+    crate::utils::background::run("git_diff", move || git_diff_blocking(path, staged)).await
+}
+
+pub(crate) fn git_diff_blocking(path: String, staged: bool) -> Result<GitDiffResult, String> {
     let repo = find_repo(&path)?;
     let mut diff_opts = DiffOptions::new();
     diff_opts.include_untracked(true);
@@ -432,7 +448,11 @@ pub fn git_diff(path: String, staged: bool) -> Result<GitDiffResult, String> {
 }
 
 #[tauri::command]
-pub fn git_branches(path: String) -> Result<Vec<GitBranch>, String> {
+pub async fn git_branches(path: String) -> Result<Vec<GitBranch>, String> {
+    crate::utils::background::run("git_branches", move || git_branches_blocking(path)).await
+}
+
+pub(crate) fn git_branches_blocking(path: String) -> Result<Vec<GitBranch>, String> {
     let repo = find_repo(&path)?;
     let mut branches = Vec::new();
 

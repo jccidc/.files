@@ -75,7 +75,11 @@ fn build_file_entry(path: &Path) -> Result<FileEntry, String> {
 }
 
 #[tauri::command]
-pub fn read_dir(path: String, show_hidden: bool) -> Result<DirListing, String> {
+pub async fn read_dir(path: String, show_hidden: bool) -> Result<DirListing, String> {
+    crate::utils::background::run("read_dir", move || read_dir_blocking(path, show_hidden)).await
+}
+
+pub(crate) fn read_dir_blocking(path: String, show_hidden: bool) -> Result<DirListing, String> {
     let dir_path = Path::new(&path);
     if !dir_path.exists() {
         return Err(format!("Path does not exist: {}", path));
@@ -117,7 +121,11 @@ pub fn read_dir(path: String, show_hidden: bool) -> Result<DirListing, String> {
 }
 
 #[tauri::command]
-pub fn stat_file(path: String) -> Result<FileEntry, String> {
+pub async fn stat_file(path: String) -> Result<FileEntry, String> {
+    crate::utils::background::run("stat_file", move || stat_file_blocking(path)).await
+}
+
+pub(crate) fn stat_file_blocking(path: String) -> Result<FileEntry, String> {
     let file_path = Path::new(&path);
     if !file_path.exists() {
         return Err(format!("Path does not exist: {}", path));
@@ -126,30 +134,86 @@ pub fn stat_file(path: String) -> Result<FileEntry, String> {
 }
 
 #[tauri::command]
-pub fn get_drives() -> Result<Vec<path_utils::DriveInfo>, String> {
+pub async fn get_drives() -> Result<Vec<path_utils::DriveInfo>, String> {
+    crate::utils::background::run("get_drives", move || get_drives_blocking()).await
+}
+
+pub(crate) fn get_drives_blocking() -> Result<Vec<path_utils::DriveInfo>, String> {
     // Detect cloud mount paths so we can flag cloud-mounted drives (e.g. G:\ for GDFS)
-    let cloud_mounts = crate::commands::cloud::detect_cloud_mounts();
-    let cloud_paths: Vec<String> = cloud_mounts.into_iter().map(|m| m.path).collect();
+    // Only mounts that ARE a drive root are drive-level cloud filesystems. GDFS
+    // (G:\) reports its .lnk targets (D:\My Drive) as mounts; those live on a
+    // local drive and must not flag it, so add the GDFS roots themselves.
+    let mut cloud_paths: Vec<String> = crate::commands::cloud::detect_cloud_mounts_blocking()
+        .into_iter()
+        .map(|m| m.path)
+        .collect();
+    for letter in b'A'..=b'Z' {
+        let root = format!("{}:\\", letter as char);
+        let p = Path::new(&root);
+        if p.is_dir() && crate::commands::cloud::is_gdfs_root(p) {
+            cloud_paths.push(root);
+        }
+    }
     Ok(path_utils::get_drives_with_cloud_filter(&cloud_paths))
 }
 
 #[tauri::command]
-pub fn read_text_file(path: String, max_bytes: usize) -> Result<String, String> {
+pub async fn read_text_file(path: String, max_bytes: usize) -> Result<String, String> {
+    crate::utils::background::run("read_text_file", move || read_text_file_blocking(path, max_bytes)).await
+}
+
+pub(crate) fn read_text_file_blocking(path: String, max_bytes: usize) -> Result<String, String> {
     let file_path = Path::new(&path);
     if !file_path.exists() {
         return Err(format!("File does not exist: {}", path));
     }
-    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
-    let truncated = if bytes.len() > max_bytes {
-        &bytes[..max_bytes]
-    } else {
-        &bytes
-    };
-    Ok(String::from_utf8_lossy(truncated).to_string())
+    Ok(read_text_preview_blocking(path, max_bytes)?.content)
+}
+
+#[derive(serde::Serialize)]
+pub struct TextPreview {
+    content: String,
+    truncated: bool,
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+    #[test]
+    fn preview_reads_are_bounded_and_report_truncation() {
+        use std::io::Write;
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        file.write_all(b"0123456789").unwrap();
+        let path = file.path().to_string_lossy().into_owned();
+        let preview = read_text_preview_blocking(path.clone(), 4).unwrap();
+        assert_eq!(preview.content, "0123");
+        assert!(preview.truncated);
+        assert!(!read_text_preview_blocking(path, 10).unwrap().truncated);
+    }
+}
+
+#[tauri::command]
+pub async fn read_text_preview(path: String, max_bytes: usize) -> Result<TextPreview, String> {
+    crate::utils::background::run("read_text_preview", move || read_text_preview_blocking(path, max_bytes)).await
+}
+
+pub(crate) fn read_text_preview_blocking(path: String, max_bytes: usize) -> Result<TextPreview, String> {
+    use std::io::Read;
+    let limit = max_bytes.min(8 * 1024 * 1024);
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    file.take(limit as u64 + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    let truncated = bytes.len() > limit;
+    bytes.truncate(limit);
+    Ok(TextPreview { content: String::from_utf8_lossy(&bytes).into_owned(), truncated })
 }
 
 #[tauri::command]
 pub async fn dir_stats(path: String) -> Result<DirStats, String> {
+    crate::utils::background::run("dir_stats", move || dir_stats_blocking(path)).await
+}
+
+pub(crate) fn dir_stats_blocking(path: String) -> Result<DirStats, String> {
     let dir_path = std::path::Path::new(&path);
     if !dir_path.exists() {
         return Err(format!("Path does not exist: {}", path));
@@ -190,13 +254,35 @@ pub async fn dir_stats(path: String) -> Result<DirStats, String> {
 }
 
 #[tauri::command]
-pub fn read_file_bytes(path: String) -> Result<String, String> {
+pub async fn read_file_bytes(path: String) -> Result<String, String> {
+    crate::utils::background::run("read_file_bytes", move || read_file_bytes_blocking(path)).await
+}
+
+pub(crate) fn read_file_bytes_blocking(path: String) -> Result<String, String> {
     use base64::Engine;
+    use std::io::Read;
     let file_path = Path::new(&path);
     if !file_path.exists() {
         return Err(format!("File does not exist: {}", path));
     }
-    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+    const LIMIT: u64 = 32 * 1024 * 1024;
+    let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
+    if file.metadata().map_err(|e| e.to_string())?.len() > LIMIT {
+        return Err("Document exceeds the 32 MiB preview limit. Open it in its application instead.".into());
+    }
+    let mut bytes = Vec::new();
+    file.take(LIMIT + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > LIMIT { return Err("Document exceeds the preview limit".into()); }
+    if bytes.starts_with(b"PK") {
+        let archive = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).map_err(|e| e.to_string())?;
+        let mut expanded = 0u64;
+        if archive.len() > 10_000 { return Err("Document has too many archive entries to preview".into()); }
+        let mut archive = archive;
+        for i in 0..archive.len() {
+            expanded = expanded.saturating_add(archive.by_index(i).map_err(|e| e.to_string())?.size());
+            if expanded > 64 * 1024 * 1024 { return Err("Expanded document exceeds the 64 MiB preview limit".into()); }
+        }
+    }
     Ok(base64::engine::general_purpose::STANDARD.encode(&bytes))
 }
 
@@ -233,6 +319,10 @@ pub fn create_file(parent: String, name: String) -> Result<String, String> {
 /// Skips folders that take too long (>2s per folder) or are inaccessible.
 #[tauri::command]
 pub async fn batch_folder_sizes(paths: Vec<String>) -> Result<Vec<(String, u64)>, String> {
+    crate::utils::background::run("batch_folder_sizes", move || batch_folder_sizes_blocking(paths)).await
+}
+
+pub(crate) fn batch_folder_sizes_blocking(paths: Vec<String>) -> Result<Vec<(String, u64)>, String> {
     let mut results = Vec::new();
 
     for path in &paths {
@@ -273,7 +363,11 @@ pub async fn batch_folder_sizes(paths: Vec<String>) -> Result<Vec<(String, u64)>
 /// Pictures, Music, Videos) by reading from the Windows registry.
 /// This correctly handles folders redirected to other drives (e.g. D:\Pictures).
 #[tauri::command]
-pub fn get_known_folder_paths() -> Result<Vec<(String, String)>, String> {
+pub async fn get_known_folder_paths() -> Result<Vec<(String, String)>, String> {
+    crate::utils::background::run("get_known_folder_paths", move || get_known_folder_paths_blocking()).await
+}
+
+pub(crate) fn get_known_folder_paths_blocking() -> Result<Vec<(String, String)>, String> {
     let user_profile = std::env::var("USERPROFILE").unwrap_or_default();
     if user_profile.is_empty() {
         return Err("USERPROFILE not set".into());

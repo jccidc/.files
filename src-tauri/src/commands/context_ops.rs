@@ -251,7 +251,11 @@ pub fn create_shortcut(target_path: String, shortcut_path: String) -> Result<(),
 
 /// List subdirectories of a path (for breadcrumb dropdowns)
 #[tauri::command]
-pub fn list_subdirs(path: String) -> Result<Vec<String>, String> {
+pub async fn list_subdirs(path: String) -> Result<Vec<String>, String> {
+    crate::utils::background::run("list_subdirs", move || list_subdirs_blocking(path)).await
+}
+
+pub(crate) fn list_subdirs_blocking(path: String) -> Result<Vec<String>, String> {
     let dir = Path::new(&path);
     if !dir.is_dir() {
         return Ok(vec![]);

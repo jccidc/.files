@@ -1,6 +1,7 @@
 mod commands;
 mod models;
 mod utils;
+mod external_drop;
 
 use commands::{archive, clipboard, cloud, context_ops, extras, file_ops, filesystem, fonts, git, properties, registry, search, settings, shell, terminal, watcher};
 use tauri::{
@@ -73,6 +74,7 @@ pub fn run() {
 
             // Minimize to tray on close (hide window instead of exiting)
             let window = app.get_webview_window("main").unwrap();
+            external_drop::install(&window)?;
             // Dev tools: uncomment to debug
             // window.open_devtools();
             let win_handle = window.clone();
@@ -86,11 +88,14 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            external_drop::save_virtual_drop,
+            external_drop::discard_virtual_drop,
             set_window_effect,
             filesystem::read_dir,
             filesystem::stat_file,
             filesystem::get_drives,
             filesystem::read_text_file,
+            filesystem::read_text_preview,
             filesystem::dir_stats,
             filesystem::get_known_folder_paths,
             filesystem::read_file_bytes,
@@ -126,6 +131,7 @@ pub fn run() {
             file_ops::move_files_with_progress,
             file_ops::cancel_file_op,
             file_ops::check_conflicts,
+            file_ops::undo_file_op,
             git::git_repo_info,
             git::git_status,
             git::git_stage,

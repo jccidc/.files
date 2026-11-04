@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { singleFlight } from '../utils/singleFlight';
 import type { DirListing, DirStats, DriveInfo, FileEntry } from '../types';
 
 export async function readDir(path: string, showHidden: boolean): Promise<DirListing> {
@@ -9,12 +10,14 @@ export async function statFile(path: string): Promise<FileEntry> {
   return invoke('stat_file', { path });
 }
 
-export async function getDrives(): Promise<DriveInfo[]> {
-  return invoke('get_drives');
-}
+export const getDrives = singleFlight(() => invoke<DriveInfo[]>('get_drives'));
 
 export async function readTextFile(path: string, maxBytes: number = 524288): Promise<string> {
   return invoke('read_text_file', { path, maxBytes });
+}
+
+export function readTextPreview(path: string, maxBytes = 524288): Promise<{ content: string; truncated: boolean }> {
+  return invoke('read_text_preview', { path, maxBytes });
 }
 
 export async function dirStats(path: string): Promise<DirStats> {

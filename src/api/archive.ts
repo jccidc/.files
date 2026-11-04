@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 
-export async function extractArchive(path: string, dest?: string): Promise<string> {
-  return invoke<string>('extract_archive', { path, dest: dest ?? null });
+export async function extractArchive(path: string, dest?: string, conflictResolution = 'ask'): Promise<string> {
+  return invoke<string>('extract_archive', { path, dest: dest ?? null, conflictResolution });
 }
 
 export async function compressArchive(paths: string[], dest: string, format: string): Promise<string> {

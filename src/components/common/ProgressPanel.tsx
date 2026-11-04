@@ -10,6 +10,7 @@ interface ActiveOp {
   /** Set when the backend reports the op finished (success, error, or cancel) */
   error?: string;
   finished?: boolean;
+  cancelled?: boolean;
 }
 
 function formatSize(bytes: number): string {
@@ -24,12 +25,17 @@ export function ProgressPanel() {
   const [ops, setOps] = useState<Map<string, ActiveOp>>(new Map());
 
   useEffect(() => {
+    let disposed = false;
+    const timers = new Set<ReturnType<typeof setTimeout>>();
     let unlistenProgress: (() => void) | undefined;
     let unlistenDone: (() => void) | undefined;
     const removeLater = (opId: string, delay: number) => {
-      setTimeout(() => {
+      const timer = setTimeout(() => {
+        timers.delete(timer);
+        if (disposed) return;
         setOps((p) => { const n = new Map(p); n.delete(opId); return n; });
       }, delay);
+      timers.add(timer);
     };
     import('../../api/fileOps').then(({ onFileOpProgress, onFileOpDone }) => {
       onFileOpProgress((progress) => {
@@ -47,7 +53,7 @@ export function ProgressPanel() {
           });
           return next;
         });
-      }).then((fn) => { unlistenProgress = fn; });
+      }).then((fn) => { if (disposed) fn(); else unlistenProgress = fn; });
       // Terminal event fires on success, error, AND cancel — the only reliable
       // way to clear a toast (progress alone hangs it forever on failure)
       onFileOpDone((done) => {
@@ -58,14 +64,17 @@ export function ProgressPanel() {
           next.set(done.op_id, {
             ...existing,
             finished: true,
+            cancelled: done.cancelled,
             error: done.error ?? undefined,
           });
           return next;
         });
         removeLater(done.op_id, done.error ? 8000 : 1500);
-      }).then((fn) => { unlistenDone = fn; });
+      }).then((fn) => { if (disposed) fn(); else unlistenDone = fn; });
     });
     return () => {
+      disposed = true;
+      timers.forEach(clearTimeout);
       if (unlistenProgress) unlistenProgress();
       if (unlistenDone) unlistenDone();
     };
@@ -80,9 +89,9 @@ export function ProgressPanel() {
       maxWidth: 360,
     }}>
       {[...ops.values()].map((op) => {
-        const pct = op.filesTotal > 0 ? Math.round((op.filesDone / op.filesTotal) * 100) : 0;
+        const pct = Math.min(100, op.bytesTotal > 0 ? Math.round((op.bytesDone / op.bytesTotal) * 100) : op.filesTotal > 0 ? Math.round((op.filesDone / op.filesTotal) * 100) : 0);
         const failed = !!op.error;
-        const done = !failed && (op.finished || (pct >= 100 && op.filesTotal > 0));
+        const done = !failed && !op.cancelled && op.finished;
         return (
           <div key={op.opId} style={{
             background: 'var(--surface)',
@@ -91,7 +100,7 @@ export function ProgressPanel() {
           }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: failed ? 'var(--red, #f87171)' : 'var(--t2)', marginBottom: 6 }}>
               <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 200 }} title={op.error}>
-                {failed ? `Failed: ${op.error}` : done ? 'Complete' : op.currentFile || 'Preparing...'}
+                {failed ? `Failed: ${op.error}` : op.cancelled ? 'Cancelled — partial results retained' : done ? 'Complete' : op.currentFile || 'Preparing...'}
               </span>
               <span>{op.filesDone}/{op.filesTotal} files</span>
             </div>

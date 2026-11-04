@@ -1,4 +1,5 @@
 import { createPortal } from 'react-dom';
+import { useModalScope } from '../../hooks/useModalScope';
 
 export interface ConflictInfo {
   source: string;
@@ -29,12 +30,13 @@ function formatDate(iso: string): string {
 }
 
 export function ConflictDialog({ conflicts, onResolve, onCancel }: ConflictDialogProps) {
+  const modalRef = useModalScope(true, onCancel);
   const first = conflicts[0];
   const fileName = first.source.replace(/.*[\\/]/, '');
   const count = conflicts.length;
 
   return createPortal(
-    <div style={{
+    <div ref={modalRef} role="dialog" aria-modal="true" aria-label="File conflict" tabIndex={-1} style={{
       position: 'fixed', inset: 0, zIndex: 2000,
       display: 'flex', alignItems: 'center', justifyContent: 'center',
       background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)',
@@ -72,6 +74,7 @@ export function ConflictDialog({ conflicts, onResolve, onCancel }: ConflictDialo
           )}
         </div>
 
+        <p style={{ fontSize: 12, color: 'var(--t2)', marginBottom: 16 }}>Replace may overwrite existing contents and cannot be undone. Keep Both preserves both versions.</p>
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
           <button onClick={onCancel} style={btnStyle('var(--raised)')}>Cancel</button>
           <button onClick={() => onResolve('skip_all')} style={btnStyle('var(--raised)')}>

@@ -256,6 +256,7 @@ export function CloudSources({ onContextMenu }: { onContextMenu?: (e: React.Mous
     if (tid) useExplorerStore.getState().navigate(tid, path);
   };
   const githubPat = useSettingsStore((s) => s.settings.github_pat);
+  const hideGithub = useSettingsStore(s => s.settings.hidden_sidebar_sections?.includes('github'));
   const githubRepoPaths = useSettingsStore((s) => s.settings.github_repo_paths) || {};
   const customSources = useSettingsStore((s) => s.settings.cloud_sources) || [];
   const updateSettings = useSettingsStore((s) => s.update);
@@ -394,6 +395,7 @@ export function CloudSources({ onContextMenu }: { onContextMenu?: (e: React.Mous
       ))}
 
       {/* GitHub section */}
+      {!hideGithub && <>
       <div
         onClick={() => setGithubCollapsed(!githubCollapsed)}
         style={{
@@ -477,6 +479,7 @@ export function CloudSources({ onContextMenu }: { onContextMenu?: (e: React.Mous
       )}
 
       {/* Clone target dialog */}
+      </>}
       {cloneTarget && (
         <div style={{
           position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)',

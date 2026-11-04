@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { singleFlight } from '../utils/singleFlight';
 
 export interface GitHubRepo {
   name: string;
@@ -24,9 +25,7 @@ export function githubListRepos(pat: string, page: number = 1): Promise<GitHubRe
   return invoke('github_list_repos', { pat, page });
 }
 
-export function detectCloudMounts(): Promise<CloudMount[]> {
-  return invoke('detect_cloud_mounts');
-}
+export const detectCloudMounts = singleFlight(() => invoke<CloudMount[]>('detect_cloud_mounts'));
 
 export function findLocalRepo(name: string): Promise<string | null> {
   return invoke('find_local_repo', { name });

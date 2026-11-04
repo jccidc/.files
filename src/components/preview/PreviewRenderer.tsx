@@ -1,4 +1,5 @@
 import type { FileEntry } from '../../types';
+import { lazy, Suspense } from 'react';
 import { getFileType } from '../../utils/fileType';
 import { CodePreview } from './CodePreview';
 import { ImagePreview } from './ImagePreview';
@@ -6,9 +7,11 @@ import { SvgPreview } from './SvgPreview';
 import { MarkdownPreview } from './MarkdownPreview';
 import { MediaPreview } from './MediaPreview';
 import { FolderPreview } from './FolderPreview';
-import { PdfPreview } from './PdfPreview';
-import { DocxPreview } from './DocxPreview';
-import { XlsxPreview } from './XlsxPreview';
+const PdfPreview = lazy(() => import('./PdfPreview').then(module => ({ default: module.PdfPreview })));
+const DocxPreview = lazy(() => import('./DocxPreview').then(module => ({ default: module.DocxPreview })));
+const XlsxPreview = lazy(() => import('./XlsxPreview').then(module => ({ default: module.XlsxPreview })));
+const MsgPreview = lazy(() => import('./MsgPreview').then(module => ({ default: module.MsgPreview })));
+import { usePreviewVersion } from '../../hooks/usePreviewVersion';
 
 interface Props {
   entry: FileEntry;
@@ -23,27 +26,34 @@ function formatSize(bytes: number): string {
 }
 
 export function PreviewRenderer({ entry }: Props) {
+  const version = usePreviewVersion(entry.path, entry.modified, entry.is_dir);
+  return <Suspense fallback={<div style={{ padding: 16 }}>Loading preview…</div>}><PreviewContent key={entry.path} entry={entry} version={version} /></Suspense>;
+}
+
+function PreviewContent({ entry, version }: Props & { version: string }) {
   const fileType = getFileType(entry);
 
   switch (fileType.kind) {
     case 'code':
-      return <CodePreview path={entry.path} language={fileType.language} />;
+      return <CodePreview path={entry.path} language={fileType.language} version={version} />;
     case 'image':
-      return <ImagePreview path={entry.path} name={entry.name} version={entry.modified} />;
+      return <ImagePreview path={entry.path} name={entry.name} version={version} />;
     case 'svg':
-      return <SvgPreview path={entry.path} name={entry.name} />;
+      return <SvgPreview path={entry.path} name={entry.name} version={version} />;
     case 'markdown':
-      return <MarkdownPreview path={entry.path} />;
+      return <MarkdownPreview path={entry.path} version={version} />;
     case 'pdf':
-      return <PdfPreview path={entry.path} />;
+      return <PdfPreview path={entry.path} version={version} />;
     case 'docx':
-      return <DocxPreview path={entry.path} />;
+      return <DocxPreview path={entry.path} version={version} />;
     case 'xlsx':
-      return <XlsxPreview path={entry.path} />;
+      return <XlsxPreview path={entry.path} version={version} />;
+    case 'msg':
+      return <MsgPreview path={entry.path} version={version} />;
     case 'video':
-      return <MediaPreview path={entry.path} name={entry.name} kind="video" mime={fileType.mime} />;
+      return <MediaPreview path={entry.path} name={entry.name} kind="video" mime={fileType.mime} version={version} />;
     case 'audio':
-      return <MediaPreview path={entry.path} name={entry.name} kind="audio" mime={fileType.mime} />;
+      return <MediaPreview path={entry.path} name={entry.name} kind="audio" mime={fileType.mime} version={version} />;
     case 'folder':
       return <FolderPreview entry={entry} />;
     case 'unknown':

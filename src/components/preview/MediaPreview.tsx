@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
 
 interface Props {
@@ -6,6 +6,7 @@ interface Props {
   name: string;
   kind: 'video' | 'audio';
   mime: string;
+  version?: string;
 }
 
 function MediaError({ path }: { path: string }) {
@@ -17,9 +18,10 @@ function MediaError({ path }: { path: string }) {
   );
 }
 
-export function MediaPreview({ path, name, kind, mime }: Props) {
-  const assetUrl = convertFileSrc(path);
+export function MediaPreview({ path, name, kind, mime, version }: Props) {
+  const assetUrl = convertFileSrc(path) + (version ? `?v=${encodeURIComponent(version)}` : '');
   const [error, setError] = useState(false);
+  useEffect(() => { setError(false); }, [assetUrl]);
 
   if (error) {
     return (
@@ -36,6 +38,7 @@ export function MediaPreview({ path, name, kind, mime }: Props) {
         height: '100%', background: 'var(--deep)', padding: 16,
       }}>
         <video
+          key={assetUrl}
           controls
           autoPlay={false}
           onError={() => setError(true)}
@@ -58,7 +61,7 @@ export function MediaPreview({ path, name, kind, mime }: Props) {
         <polygon points="10,8 16,12 10,16" fill="var(--accent)" stroke="none" />
       </svg>
       <div style={{ color: 'var(--t1)', fontSize: 13, fontWeight: 500 }}>{name}</div>
-      <audio controls autoPlay={false} onError={() => setError(true)} style={{ width: '100%', maxWidth: 400 }}>
+      <audio key={assetUrl} controls autoPlay={false} onError={() => setError(true)} style={{ width: '100%', maxWidth: 400 }}>
         <source src={assetUrl} type={mime} />
         Audio format not supported
       </audio>

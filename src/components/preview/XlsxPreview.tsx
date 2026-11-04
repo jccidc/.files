@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { readFileBytes } from '../../api/filesystem';
-import * as XLSX from 'xlsx';
 
 interface Props {
   path: string;
+  version?: string;
 }
 
 function base64ToArrayBuffer(base64: string): ArrayBuffer {
@@ -21,7 +21,7 @@ interface SheetData {
   rows: string[][];
 }
 
-export function XlsxPreview({ path }: Props) {
+export function XlsxPreview({ path, version }: Props) {
   const [sheets, setSheets] = useState<SheetData[]>([]);
   const [activeSheet, setActiveSheet] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -31,32 +31,28 @@ export function XlsxPreview({ path }: Props) {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    setSheets([]);
-    setActiveSheet(0);
+    const worker = new Worker(new URL('./xlsx.worker.ts', import.meta.url), { type: 'module' });
+    let timer: ReturnType<typeof setTimeout> | undefined;
 
     readFileBytes(path)
-      .then((b64) => {
+      .then(async (b64) => {
         if (cancelled) return;
         const arrayBuffer = base64ToArrayBuffer(b64);
-        const workbook = XLSX.read(arrayBuffer, { type: 'array' });
-
-        const parsed: SheetData[] = workbook.SheetNames.map((name) => {
-          const sheet = workbook.Sheets[name];
-          const json: string[][] = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
-          const headers = json.length > 0 ? json[0].map(String) : [];
-          const rows = json.slice(1).map((row) => row.map(String));
-          return { name, headers, rows };
+        const parsed = await new Promise<SheetData[]>((resolve, reject) => {
+          timer = setTimeout(() => { worker.terminate(); reject(new Error('Spreadsheet exceeded the 10-second preview budget. Open it externally.')); }, 10_000);
+          worker.onerror = () => reject(new Error('Spreadsheet preview worker failed'));
+          worker.onmessage = event => event.data.error ? reject(new Error(event.data.error)) : resolve(event.data.sheets);
+          worker.postMessage(arrayBuffer, [arrayBuffer]);
         });
-
-        if (!cancelled) setSheets(parsed);
+        if (!cancelled) { setSheets(parsed); setActiveSheet(index => Math.min(index, Math.max(0, parsed.length - 1))); }
       })
       .catch((e) => { if (!cancelled) setError(String(e)); })
-      .finally(() => { if (!cancelled) setLoading(false); });
+      .finally(() => { clearTimeout(timer); worker.terminate(); if (!cancelled) setLoading(false); });
 
-    return () => { cancelled = true; };
-  }, [path]);
+    return () => { cancelled = true; clearTimeout(timer); worker.terminate(); };
+  }, [path, version]);
 
-  if (loading) {
+  if (loading && sheets.length === 0) {
     return <div style={{ color: 'var(--t3)', padding: 16, textAlign: 'center' }}>Loading...</div>;
   }
 
@@ -76,6 +72,7 @@ export function XlsxPreview({ path }: Props) {
         flexWrap: 'wrap',
       }}>
         <span style={{ textTransform: 'uppercase', fontWeight: 500, marginRight: 8 }}>XLSX</span>
+        <span title="Large workbooks are limited to keep preview responsive">Preview limit: 32 sheets · 2,000 rows · 128 columns</span>
         {sheets.length > 1 && sheets.map((s, i) => (
           <button
             key={s.name}

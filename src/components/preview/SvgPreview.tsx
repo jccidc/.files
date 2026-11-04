@@ -5,9 +5,10 @@ import { CodePreview } from './CodePreview';
 interface Props {
   path: string;
   name: string;
+  version?: string;
 }
 
-export function SvgPreview({ path, name }: Props) {
+export function SvgPreview({ path, name, version }: Props) {
   const [mode, setMode] = useState<'rendered' | 'source'>('rendered');
 
   return (
@@ -40,9 +41,9 @@ export function SvgPreview({ path, name }: Props) {
       </div>
       <div style={{ flex: 1, overflow: 'hidden' }}>
         {mode === 'rendered' ? (
-          <ImagePreview path={path} name={name} />
+          <ImagePreview path={path} name={name} version={version} />
         ) : (
-          <CodePreview path={path} language="xml" />
+          <CodePreview path={path} language="xml" version={version} />
         )}
       </div>
     </div>

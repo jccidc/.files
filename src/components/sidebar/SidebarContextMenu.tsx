@@ -108,6 +108,7 @@ export function SidebarContextMenu({ x, y, path, isDir, onClose, onOpen, onOpenI
   return createPortal(
     <div
       ref={ref}
+      data-command-menu="true"
       style={{
         position: 'fixed', left: adjustedX, top: adjustedY, zIndex: 1000,
         minWidth: menuWidth, background: 'var(--surface)', border: '1px solid var(--border)',

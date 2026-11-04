@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// Determine the output directory for extraction.
@@ -63,76 +63,128 @@ fn detect_format(path: &Path) -> Result<ArchiveFormat, String> {
 }
 
 #[tauri::command]
-pub fn extract_archive(path: String, dest: Option<String>) -> Result<String, String> {
+pub async fn extract_archive(app: tauri::AppHandle, path: String, dest: Option<String>, conflict_resolution: Option<String>) -> Result<String, String> {
     let archive_path = Path::new(&path);
-    if !archive_path.exists() {
-        return Err(format!("Archive not found: {}", path));
-    }
-
     let dest_dir = resolve_dest(archive_path, dest);
-    fs::create_dir_all(&dest_dir).map_err(|e| format!("Failed to create dest dir: {}", e))?;
+    fs::create_dir_all(&dest_dir).map_err(|e| e.to_string())?;
+    super::file_ops::reject_link(&dest_dir)?;
+    // Parse into an isolated staging directory. Invalid archives and collisions
+    // cannot truncate user files during decompression.
+    let stage = tempfile::Builder::new().prefix(".files-extract-").tempdir_in(&dest_dir).map_err(|e| e.to_string())?;
+    match detect_format(archive_path)? {
+        ArchiveFormat::Zip => extract_zip(archive_path, stage.path())?,
+        ArchiveFormat::SevenZ => extract_7z(archive_path, stage.path())?,
+        ArchiveFormat::Tar => extract_tar_reader(fs::File::open(archive_path).map_err(|e| e.to_string())?, stage.path())?,
+        ArchiveFormat::TarGz => extract_tar_reader(flate2::read::GzDecoder::new(fs::File::open(archive_path).map_err(|e| e.to_string())?), stage.path())?,
+        ArchiveFormat::TarBz2 => extract_tar_reader(bzip2::read::BzDecoder::new(fs::File::open(archive_path).map_err(|e| e.to_string())?), stage.path())?,
+    }
+    let sources = fs::read_dir(stage.path()).map_err(|e| e.to_string())?
+        .map(|entry| entry.map(|e| e.path().to_string_lossy().into_owned()).map_err(|e| e.to_string()))
+        .collect::<Result<Vec<_>, _>>()?;
+    let destination = dest_dir.to_string_lossy().into_owned();
+    let resolution = conflict_resolution.unwrap_or_else(|| "ask".into());
+    let conflicts = super::file_ops::check_conflicts(sources.clone(), destination.clone())?;
+    if resolution == "ask" && !conflicts.is_empty() {
+        return Err(format!("EXTRACT_CONFLICT:{}", serde_json::to_string(&conflicts).map_err(|e| e.to_string())?));
+    }
+    let op_id = format!("extract-{}", stage.path().file_name().unwrap().to_string_lossy());
+    super::file_ops::copy_files_with_progress(app, op_id, sources, destination.clone(),
+        if resolution == "ask" { "rename_all".into() } else { resolution }).await?;
+    Ok(destination)
+}
 
-    let format = detect_format(archive_path)?;
+const EXTRACT_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
 
-    match format {
-        ArchiveFormat::Zip => extract_zip(archive_path, &dest_dir)?,
-        ArchiveFormat::SevenZ => extract_7z(archive_path, &dest_dir)?,
-        ArchiveFormat::Tar => extract_tar(archive_path, &dest_dir)?,
-        ArchiveFormat::TarGz => extract_tar_gz(archive_path, &dest_dir)?,
-        ArchiveFormat::TarBz2 => extract_tar_bz2(archive_path, &dest_dir)?,
+fn safe_entry_path(dest: &Path, name: &str) -> Result<PathBuf, String> {
+    let normalized = name.replace('\\', "/");
+    let path = Path::new(&normalized);
+    if normalized.contains(':') || path.is_absolute() || path.components().any(|c| !matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir)) {
+        return Err(format!("Unsafe archive entry: {}", name));
+    }
+    Ok(dest.join(path))
+}
+
+#[cfg(test)]
+mod safety_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_traversal_absolute_paths_and_ads() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["../escape", "..\\escape", "/absolute", "C:\\escape", "file.txt:stream"] {
+            assert!(safe_entry_path(dir.path(), name).is_err(), "accepted {name}");
+        }
+        assert!(safe_entry_path(dir.path(), "nested/safe.txt").unwrap().starts_with(dir.path()));
     }
 
-    Ok(dest_dir.to_string_lossy().to_string())
+    #[test]
+    fn duplicate_entries_never_truncate_earlier_contents() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut budget = 100;
+        write_entry(dir.path(), "file.txt", false, &mut &b"original"[..], &mut budget).unwrap();
+        assert!(write_entry(dir.path(), "file.txt", false, &mut &b"replace"[..], &mut budget).is_err());
+        assert_eq!(fs::read(dir.path().join("file.txt")).unwrap(), b"original");
+    }
+
+    #[test]
+    fn expanded_size_budget_is_enforced() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(write_entry(dir.path(), "large.txt", false, &mut &b"12345"[..], &mut 4).is_err());
+    }
+}
+
+fn write_entry(dest: &Path, name: &str, directory: bool, reader: &mut dyn Read, remaining: &mut u64) -> Result<(), String> {
+    let output = safe_entry_path(dest, name)?;
+    if directory {
+        fs::create_dir_all(output).map_err(|e| e.to_string())?;
+    } else {
+        if let Some(parent) = output.parent() { fs::create_dir_all(parent).map_err(|e| e.to_string())?; }
+        let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&output).map_err(|e| e.to_string())?;
+        let written = std::io::copy(&mut reader.take(*remaining + 1), &mut file).map_err(|e| e.to_string())?;
+        if written > *remaining { return Err("Archive exceeds the 2 GiB extraction safety limit".into()); }
+        *remaining -= written;
+    }
+    Ok(())
 }
 
 fn extract_zip(path: &Path, dest: &Path) -> Result<(), String> {
-    let file = fs::File::open(path).map_err(|e| e.to_string())?;
-    let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
-
+    let mut archive = zip::ZipArchive::new(fs::File::open(path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    if archive.len() > 100_000 { return Err("Archive exceeds the 100,000-entry safety limit".into()); }
+    let mut remaining = EXTRACT_LIMIT;
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
-        let outpath = dest.join(entry.mangled_name());
-
-        // Guard against path traversal (zip slip)
-        if !outpath.starts_with(dest) {
-            return Err(format!("Path traversal attempt blocked: {:?}", entry.mangled_name()));
-        }
-
-        if entry.is_dir() {
-            fs::create_dir_all(&outpath).map_err(|e| e.to_string())?;
-        } else {
-            if let Some(parent) = outpath.parent() {
-                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-            let mut outfile = fs::File::create(&outpath).map_err(|e| e.to_string())?;
-            std::io::copy(&mut entry, &mut outfile).map_err(|e| e.to_string())?;
-        }
+        if entry.unix_mode().map(|mode| mode & 0o170000 == 0o120000).unwrap_or(false) { return Err("Archive symbolic links are not supported".into()); }
+        let name = entry.name().to_owned();
+        let directory = entry.is_dir();
+        write_entry(dest, &name, directory, &mut entry, &mut remaining)?;
     }
     Ok(())
 }
 
 fn extract_7z(path: &Path, dest: &Path) -> Result<(), String> {
-    sevenz_rust::decompress_file(path, dest).map_err(|e| format!("7z extraction failed: {}", e))
+    let mut remaining = EXTRACT_LIMIT;
+    let mut count = 0usize;
+    sevenz_rust::decompress_file_with_extract_fn(path, dest, |entry, reader, _| {
+        count += 1;
+        if count > 100_000 { return Err(sevenz_rust::Error::io(std::io::Error::other("Archive entry limit exceeded"))); }
+        write_entry(dest, entry.name(), entry.is_directory(), reader, &mut remaining)
+            .map_err(|e| sevenz_rust::Error::io(std::io::Error::other(e)))?;
+        Ok(true)
+    }).map_err(|e| e.to_string())
 }
 
-fn extract_tar(path: &Path, dest: &Path) -> Result<(), String> {
-    let file = fs::File::open(path).map_err(|e| e.to_string())?;
-    let mut archive = tar::Archive::new(file);
-    archive.unpack(dest).map_err(|e| format!("tar extraction failed: {}", e))
-}
-
-fn extract_tar_gz(path: &Path, dest: &Path) -> Result<(), String> {
-    let file = fs::File::open(path).map_err(|e| e.to_string())?;
-    let gz = flate2::read::GzDecoder::new(file);
-    let mut archive = tar::Archive::new(gz);
-    archive.unpack(dest).map_err(|e| format!("tar.gz extraction failed: {}", e))
-}
-
-fn extract_tar_bz2(path: &Path, dest: &Path) -> Result<(), String> {
-    let file = fs::File::open(path).map_err(|e| e.to_string())?;
-    let bz = bzip2::read::BzDecoder::new(file);
-    let mut archive = tar::Archive::new(bz);
-    archive.unpack(dest).map_err(|e| format!("tar.bz2 extraction failed: {}", e))
+fn extract_tar_reader<R: Read>(reader: R, dest: &Path) -> Result<(), String> {
+    let mut archive = tar::Archive::new(reader);
+    let mut remaining = EXTRACT_LIMIT;
+    for (index, entry) in archive.entries().map_err(|e| e.to_string())?.enumerate() {
+        if index >= 100_000 { return Err("Archive entry limit exceeded".into()); }
+        let mut entry = entry.map_err(|e| e.to_string())?;
+        let kind = entry.header().entry_type();
+        if !kind.is_file() && !kind.is_dir() { return Err("Archive links and special files are not supported".into()); }
+        let name = entry.path().map_err(|e| e.to_string())?.to_string_lossy().into_owned();
+        write_entry(dest, &name, kind.is_dir(), &mut entry, &mut remaining)?;
+    }
+    Ok(())
 }
 
 #[tauri::command]

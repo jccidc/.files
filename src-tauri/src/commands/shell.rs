@@ -71,6 +71,7 @@ pub fn open_file(path: String) -> Result<(), String> {
 #[tauri::command]
 pub fn copy_files(sources: Vec<String>, dest: String) -> Result<(), String> {
     let dest_path = Path::new(&dest);
+    super::file_ops::validate_operation(&sources, dest_path)?;
     if !dest_path.is_dir() {
         return Err(format!("Destination is not a directory: {}", dest));
     }
@@ -99,6 +100,7 @@ pub fn copy_files(sources: Vec<String>, dest: String) -> Result<(), String> {
 #[tauri::command]
 pub fn move_files(sources: Vec<String>, dest: String) -> Result<(), String> {
     let dest_path = Path::new(&dest);
+    super::file_ops::validate_operation(&sources, dest_path)?;
     if !dest_path.is_dir() {
         return Err(format!("Destination is not a directory: {}", dest));
     }
@@ -168,7 +170,11 @@ pub fn rename_file(path: String, new_name: String) -> Result<String, String> {
 /// HKCR\.ext default value -> ProgID, HKCR\<ProgID> default value -> name
 /// (e.g. "Adobe Acrobat Document"). Unregistered types fall back to "EXT File".
 #[tauri::command]
-pub fn file_type_names(extensions: Vec<String>) -> std::collections::HashMap<String, String> {
+pub async fn file_type_names(extensions: Vec<String>) -> Result<std::collections::HashMap<String, String>, String> {
+    crate::utils::background::run("file_type_names", move || Ok(file_type_names_blocking(extensions))).await
+}
+
+pub(crate) fn file_type_names_blocking(extensions: Vec<String>) -> std::collections::HashMap<String, String> {
     let hkcr = winreg::RegKey::predef(winreg::enums::HKEY_CLASSES_ROOT);
     let mut map = std::collections::HashMap::new();
     for ext in extensions {
@@ -196,7 +202,11 @@ pub fn file_type_names(extensions: Vec<String>) -> std::collections::HashMap<Str
 }
 
 #[tauri::command]
-pub fn resolve_shortcut(path: String) -> Result<Option<String>, String> {
+pub async fn resolve_shortcut(path: String) -> Result<Option<String>, String> {
+    crate::utils::background::run("resolve_shortcut", move || resolve_shortcut_blocking(path)).await
+}
+
+pub(crate) fn resolve_shortcut_blocking(path: String) -> Result<Option<String>, String> {
     let p = Path::new(&path);
     if !p.exists() {
         return Err(format!("Path does not exist: {}", path));

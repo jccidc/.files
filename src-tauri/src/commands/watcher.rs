@@ -17,7 +17,11 @@ pub struct FsEvent {
 }
 
 #[tauri::command]
-pub fn watch_dir(app: tauri::AppHandle, id: String, path: String) -> Result<(), String> {
+pub async fn watch_dir(app: tauri::AppHandle, id: String, path: String) -> Result<(), String> {
+    crate::utils::background::run("watch_dir", move || watch_dir_blocking(app, id, path)).await
+}
+
+fn watch_dir_blocking(app: tauri::AppHandle, id: String, path: String) -> Result<(), String> {
     let watch_path = PathBuf::from(&path);
     if !watch_path.is_dir() {
         return Err(format!("Not a directory: {}", path));
@@ -50,15 +54,17 @@ pub fn watch_dir(app: tauri::AppHandle, id: String, path: String) -> Result<(), 
         .watch(&watch_path, RecursiveMode::NonRecursive)
         .map_err(|e| e.to_string())?;
 
-    let mut map = watchers().lock().map_err(|e| e.to_string())?;
-    map.insert(id, watcher);
+    let old = watchers().lock().map_err(|e| e.to_string())?.insert(id, watcher);
+    drop(old);
 
     Ok(())
 }
 
 #[tauri::command]
-pub fn unwatch_dir(id: String) -> Result<(), String> {
-    let mut map = watchers().lock().map_err(|e| e.to_string())?;
-    map.remove(&id);
-    Ok(())
+pub async fn unwatch_dir(id: String) -> Result<(), String> {
+    crate::utils::background::run("unwatch_dir", move || {
+        let old = watchers().lock().map_err(|e| e.to_string())?.remove(&id);
+        drop(old);
+        Ok(())
+    }).await
 }

@@ -23,8 +23,10 @@ function formatSize(bytes: number): string {
 
 const IMAGE_EXTS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico'];
 
-export function GalleryView({ entries, selectedPaths: _selectedPaths, onRowClick, onDoubleClick, onContextMenu, renamingPath, onRenameDone }: GalleryViewProps) {
-  const [focusedIdx, setFocusedIdx] = useState(0);
+export function GalleryView({ entries, selectedPaths, onRowClick, onDoubleClick, onContextMenu, renamingPath, onRenameDone }: GalleryViewProps) {
+  const [fallbackIndex, setFocusedIdx] = useState(0);
+  const selectedIndex = entries.findIndex(entry => selectedPaths.has(entry.path));
+  const focusedIdx = selectedIndex >= 0 ? selectedIndex : Math.min(fallbackIndex, entries.length - 1);
   const focused = entries[focusedIdx];
   const renamingEntry = renamingPath ? entries.find((en) => en.path === renamingPath) : undefined;
 

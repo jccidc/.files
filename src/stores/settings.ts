@@ -3,6 +3,13 @@ import { persist } from 'zustand/middleware';
 import type { AppSettings } from '../types';
 import { loadSettings, saveSettings } from '../api/settings';
 
+let saveQueue = Promise.resolve();
+function saveInOrder(settings: AppSettings) {
+  const next = saveQueue.catch(() => {}).then(() => saveSettings(settings));
+  saveQueue = next;
+  return next;
+}
+
 const DEFAULT_SETTINGS: AppSettings = {
   theme: 'monokai-pro',
   accent_color: '#96bac0',
@@ -63,6 +70,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   weather_zip: '',
   weather_unit: 'f',
   hidden_sidebar_folders: [],
+  hidden_sidebar_sections: [],
   column_order: ['tag', 'name', 'size', 'modified', 'created', 'accessed', 'type'],
   file_tags: {},
   folder_views: {},
@@ -71,6 +79,7 @@ const DEFAULT_SETTINGS: AppSettings = {
 interface SettingsState {
   settings: AppSettings;
   loaded: boolean;
+  saveError: string | null;
   load: () => Promise<void>;
   update: (patch: Partial<AppSettings>) => Promise<void>;
   reset: () => Promise<void>;
@@ -83,6 +92,7 @@ export const useSettingsStore = create<SettingsState>()(
     (set, get) => ({
       settings: { ...DEFAULT_SETTINGS },
       loaded: false,
+      saveError: null,
 
       load: async () => {
         try {
@@ -90,8 +100,8 @@ export const useSettingsStore = create<SettingsState>()(
           // Merge with defaults so new fields get populated
           const settings = { ...DEFAULT_SETTINGS, ...raw };
           set({ settings, loaded: true });
-        } catch {
-          set({ loaded: true });
+        } catch (error) {
+          set({ loaded: true, saveError: `Settings could not be loaded: ${String(error)}` });
         }
       },
 
@@ -99,35 +109,40 @@ export const useSettingsStore = create<SettingsState>()(
         const merged = { ...get().settings, ...patch };
         set({ settings: merged });
         try {
-          await saveSettings(merged);
-        } catch {
-          // Silently fail if backend unavailable
+          await saveInOrder(merged);
+          set({ saveError: null });
+        } catch (error) {
+          set({ saveError: `Settings not saved: ${String(error)}` });
         }
       },
 
       reset: async () => {
         set({ settings: { ...DEFAULT_SETTINGS } });
         try {
-          await saveSettings({ ...DEFAULT_SETTINGS });
-        } catch {}
+          await saveInOrder({ ...DEFAULT_SETTINGS });
+          set({ saveError: null });
+        } catch (error) { set({ saveError: `Reset not saved: ${String(error)}` }); }
       },
 
       exportSettings: () => {
-        return JSON.stringify(get().settings, null, 2);
+        const { github_pat: _secret, ...shareable } = get().settings;
+        return JSON.stringify(shareable, null, 2);
       },
 
       importSettings: async (json: string) => {
         const parsed = JSON.parse(json);
-        const merged = { ...DEFAULT_SETTINGS, ...parsed };
+        // A normal settings import must neither replace nor clear credentials.
+        const merged = { ...DEFAULT_SETTINGS, ...parsed, github_pat: get().settings.github_pat };
         set({ settings: merged });
         try {
-          await saveSettings(merged);
-        } catch {}
+          await saveInOrder(merged);
+          set({ saveError: null });
+        } catch (error) { set({ saveError: `Import not saved: ${String(error)}` }); }
       },
     }),
     {
       name: 'dotfiles-settings',
-      partialize: (state) => ({ settings: state.settings }),
+      partialize: (state) => ({ settings: { ...state.settings, github_pat: '' } }),
     }
   )
 );

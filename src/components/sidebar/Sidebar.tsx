@@ -210,7 +210,17 @@ export function Sidebar() {
   const { currentPath } = useActiveExplorerState();
   const navigate = (path: string) => {
     // Use the focused panel's active tab, not explorer store's activeTabId
-    const focusedTab = usePanelsStore.getState().getFocusedActiveTab();
+    const ps = usePanelsStore.getState();
+    const focusedTab = ps.getFocusedActiveTab();
+    if (focusedTab && focusedTab.type !== 'explorer' && ps.focusedPanelId) {
+      // Terminal/preview tab has focus: never navigate it away, open a new explorer tab
+      ps.addTab(ps.focusedPanelId, {
+        id: crypto.randomUUID(), type: 'explorer',
+        title: path === 'this-pc' ? 'This PC' : (path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || path),
+        path, pinned: false,
+      });
+      return;
+    }
     const tid = focusedTab?.id || useExplorerStore.getState().activeTabId;
     if (tid) useExplorerStore.getState().navigate(tid, path);
   };
@@ -218,6 +228,7 @@ export function Sidebar() {
   const updateSettings = useSettingsStore((s) => s.update);
   const ALL_SECTIONS = ['home', 'folders', 'this-pc', 'recents', 'quick-access', 'sources', 'cloud', 'git'];
   const savedOrder = useSettingsStore((s) => s.settings.sidebar_section_order) || [];
+  const hiddenSections = useSettingsStore(s => s.settings.hidden_sidebar_sections) || [];
   // Merge: keep saved order, prepend any new sections that aren't in the saved list
   const sectionOrder = [
     ...ALL_SECTIONS.filter((s) => !savedOrder.includes(s)),
@@ -242,7 +253,7 @@ export function Sidebar() {
 
   const lastDriveJson = useRef('');
   const refreshDrives = useCallback(() => {
-    getDrives()
+    return getDrives()
       .then((newDrives) => {
         // Only update state if drives actually changed (prevents sidebar re-render blink)
         const json = JSON.stringify(newDrives.map((d) => d.letter + d.label));
@@ -255,7 +266,13 @@ export function Sidebar() {
   }, []);
 
   useEffect(() => {
-    refreshDrives();
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      await refreshDrives();
+      if (!disposed) timer = setTimeout(poll, 15000);
+    };
+    void poll();
 
     getKnownFolderPaths()
       .then((folders) => {
@@ -274,9 +291,8 @@ export function Sidebar() {
         ]);
       });
 
-    // Poll for drive changes every 5 seconds (hot-plug detection)
-    const interval = setInterval(refreshDrives, 15000);
-    return () => clearInterval(interval);
+    // Wait after completion: a slow drive cannot accumulate polling requests.
+    return () => { disposed = true; clearTimeout(timer); };
   }, [refreshDrives]);
 
   const ejectDrive = useCallback(async (driveLetter: string) => {
@@ -756,7 +772,7 @@ export function Sidebar() {
       }}
     >
       <div style={{ flex: 1, overflowY: 'auto', paddingBottom: 8 }}>
-        {sectionOrder.map((id) => sections[id]?.())}
+        {sectionOrder.filter(id => !hiddenSections.includes(id)).map((id) => sections[id]?.())}
       </div>
 
       {/* Resize handle */}

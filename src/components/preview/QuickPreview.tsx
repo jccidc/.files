@@ -29,6 +29,7 @@ function getTypeBadge(entry: FileEntry): string {
 
 export function QuickPreview({ entry, onClose, onContextMenu }: { entry: FileEntry; onClose: () => void; onContextMenu?: (e: React.MouseEvent) => void }) {
   const showPanel = usePreviewStore((s) => s.showPanel);
+  const modalRef = useModalScope(true, onClose);
   const setPreviewEntry = usePreviewStore((s) => s.setPreviewEntry);
 
   useEffect(() => {
@@ -64,6 +65,7 @@ export function QuickPreview({ entry, onClose, onContextMenu }: { entry: FileEnt
 
   return (
     <div
+      ref={modalRef} role="dialog" aria-modal="true" aria-label="Quick preview" tabIndex={-1}
       onClick={onClose}
       style={{
         position: 'fixed', inset: 0, zIndex: 998,
@@ -142,3 +144,4 @@ const headerBtn: React.CSSProperties = {
   borderRadius: 4, padding: '4px 6px', cursor: 'pointer',
   color: 'var(--t2)', display: 'flex', alignItems: 'center',
 };
+import { useModalScope } from '../../hooks/useModalScope';

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect } from 'react';
 import { FileIcon } from '../common/FileIcon';
 import { InlineRename } from './InlineRename';
 import { useVirtualScroll } from '../../hooks/useVirtualScroll';
@@ -6,6 +6,12 @@ import type { FileEntry } from '../../types';
 
 interface FlatViewProps {
   rootPath: string;
+  entries: FileEntry[];
+  onEntries: (entries: FileEntry[]) => void;
+  selectedPaths: Set<string>;
+  onRowClick: (entry: FileEntry, index: number, event: React.MouseEvent) => void;
+  filterText: string;
+  onFilterChange: (value: string) => void;
   onDoubleClick: (entry: FileEntry) => void;
   onContextMenu: (e: React.MouseEvent, entry: FileEntry) => void;
   renamingPath?: string | null;
@@ -24,31 +30,31 @@ function formatSize(bytes: number): string {
 
 const ROW_HEIGHT = 24;
 
-export function FlatView({ rootPath, onDoubleClick, onContextMenu, renamingPath, onRenameDone, refreshToken }: FlatViewProps) {
-  const [files, setFiles] = useState<FileEntry[]>([]);
+export function FlatView({ rootPath, entries: filtered, onEntries, selectedPaths, onRowClick, filterText, onFilterChange, onDoubleClick, onContextMenu, renamingPath, onRenameDone, refreshToken }: FlatViewProps) {
+  const [limited, setLimited] = useState(false);
+  const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState('');
 
   useEffect(() => {
+    let cancelled = false;
     setLoading(true);
-    setFiles([]);
+    setError('');
+    onEntries([]);
     import('@tauri-apps/api/core').then(({ invoke }) => {
       invoke('search_with_filters', {
         path: rootPath, query: '', fileType: null, minSize: null, maxSize: null,
         modifiedAfter: null, modifiedBefore: null, maxResults: 2000,
       }).then((results: any) => {
-        setFiles((results as FileEntry[]).filter((f) => !f.is_dir));
+        if (cancelled) return;
+        setLimited(results.length >= 2000);
+        onEntries((results as FileEntry[]).filter((f) => !f.is_dir));
         setLoading(false);
-      }).catch(() => setLoading(false));
+      }).catch(error => { if (!cancelled) { setError(String(error)); setLoading(false); } });
     });
+    return () => { cancelled = true; };
   }, [rootPath, refreshToken]);
 
   const rootNorm = rootPath.replace(/\\/g, '/').replace(/\/$/, '');
-  const filtered = useMemo(() => {
-    if (!filter) return files;
-    const q = filter.toLowerCase();
-    return files.filter((f) => f.name.toLowerCase().includes(q));
-  }, [files, filter]);
 
   const { startIndex, endIndex, totalHeight, offsetY, containerRef, onScroll } =
     useVirtualScroll(filtered.length, ROW_HEIGHT);
@@ -66,37 +72,41 @@ export function FlatView({ rootPath, onDoubleClick, onContextMenu, renamingPath,
         <input
           type="text"
           placeholder="Filter flat view..."
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
+          value={filterText}
+          onChange={(e) => onFilterChange(e.target.value)}
           style={{
             flex: 1, background: 'transparent', border: 'none', outline: 'none',
             color: 'var(--t1)', fontSize: 12, fontFamily: 'inherit',
           }}
         />
-        <span style={{ fontSize: 10, color: 'var(--t3)' }}>{filtered.length} files</span>
+        <span style={{ fontSize: 10, color: 'var(--t2)' }}>{filtered.length} files{limited ? ' · Limited to first 2,000 results' : ''}</span>
       </div>
 
       {/* File list */}
+      {error && <div role="alert" style={{ padding: 12, color: 'var(--red)' }}>{error}</div>}
       <div ref={containerRef} onScroll={onScroll} style={{ flex: 1, overflowY: 'auto' }}>
         {loading && <div style={{ padding: 24, color: 'var(--t3)', textAlign: 'center' }}>Scanning files...</div>}
         {!loading && filtered.length > 0 && (
           <div style={{ height: totalHeight, position: 'relative' }}>
             <div style={{ transform: `translateY(${offsetY}px)` }}>
-              {filtered.slice(startIndex, endIndex).map((entry) => {
+              {filtered.slice(startIndex, endIndex).map((entry, index) => {
                 const relPath = entry.path.replace(/\\/g, '/').replace(rootNorm + '/', '');
                 const dir = relPath.includes('/') ? relPath.replace(/\/[^/]+$/, '') : '';
                 return (
                   <div
                     key={entry.path}
+                    data-filepath={entry.path}
+                    onClick={event => onRowClick(entry, startIndex + index, event)}
                     onDoubleClick={() => onDoubleClick(entry)}
                     onContextMenu={(e) => { e.preventDefault(); onContextMenu(e, entry); }}
                     style={{
                       display: 'flex', alignItems: 'center', gap: 8,
                       height: ROW_HEIGHT, padding: '4px 12px', cursor: 'pointer', fontSize: 12,
                       borderBottom: '1px solid var(--border)',
+                      background: selectedPaths.has(entry.path) ? 'var(--active)' : undefined,
                     }}
                     onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--hover)'; }}
-                    onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+                    onMouseLeave={(e) => { e.currentTarget.style.background = selectedPaths.has(entry.path) ? 'var(--active)' : 'transparent'; }}
                   >
                     <FileIcon entry={entry} size={14} />
                     {renamingPath === entry.path && onRenameDone ? (

@@ -26,6 +26,9 @@ export interface FileOpResult {
   dest: string;
   created_paths: string[];
   skipped: string[];
+  completed_sources: string[];
+  cancelled: boolean;
+  undo_safe: boolean;
 }
 
 export async function checkConflicts(sources: string[], dest: string): Promise<FileConflict[]> {

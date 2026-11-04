@@ -2,7 +2,7 @@
 
 A modern Windows file explorer replacement built with Tauri v2. Fast, lightweight, and packed with features that Windows Explorer should have had years ago.
 
-**4.1 MB installer. ~35 MB RAM.**
+Current version: **0.5.0**. Artifact size and memory use depend on the build and workload.
 
 ![Demo](screenshots/demo-v3.gif)
 
@@ -10,13 +10,24 @@ A modern Windows file explorer replacement built with Tauri v2. Fast, lightweigh
 
 ## Install
 
-Download the latest `.files_0.1.0_x64-setup.exe` from [Releases](https://github.com/jccidc/.files-release/releases) and run it.
+Download the Windows x64 installer from [Releases](https://github.com/jccidc/.files/releases/latest).
 
 **Requirements:**
 - Windows 10/11 (64-bit)
 - WebView2 Runtime (pre-installed on Windows 10 21H2+ and all Windows 11)
 
 No other dependencies. No admin rights needed for per-user install.
+
+### New in v0.5.0
+
+- Preview saved Outlook `.msg` emails, including headers, message text and attachment names.
+- Save messages dragged from Classic Outlook into a folder, including structured-storage message drops.
+- Preview content refreshes when the selected file changes on disk, including pinned previews.
+- Hide or restore sidebar sections from Settings, including GitHub and Recents.
+- Improved Columns selection, right-click rename, clock rendering and startup responsiveness.
+- Safer copy/move, undo and archive collision handling; GitHub credentials stored in Windows Credential Manager.
+
+See the [release notes](https://github.com/jccidc/.files/releases/tag/v0.5.0) for preview limits and validation details.
 
 ---
 
@@ -169,7 +180,7 @@ Every file from all subfolders in one searchable list. 1669 files at a glance.
 ### File Operations
 - Copy/move with progress bars and cancel
 - Conflict resolution dialog (Skip / Replace / Keep Both)
-- Undo/redo (Ctrl+Z) for copy, move, and create operations
+- Session-local undo (Ctrl+Z) for completed, non-replacing copy/move operations. Changed destinations are protected; replacements and merges are explicitly non-undoable. Cross-volume move reversal may require a manual move. Redo is not implemented.
 - Multi-format archive support: compress/extract ZIP, 7z, TAR, GZ, BZ2
 - Create shortcuts (.lnk)
 - Permanent delete (Shift+Delete) or Recycle Bin (Delete)
@@ -220,7 +231,7 @@ Every file from all subfolders in one searchable list. 1669 files at a glance.
 - PDF preview with page navigation and zoom
 - DOCX preview, XLSX/CSV with sheet tabs
 - Markdown preview (GitHub-flavored)
-- Code/text preview with syntax highlighting
+- Plain code/text preview with wrapping, live refresh and explicit truncation notices
 - Video/audio playback
 - Space bar quick preview overlay
 

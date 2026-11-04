@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { latestTask } from '../utils/latestTask';
 import type { FileEntry } from '../types';
 import { readDir } from '../api/filesystem';
 import { copyFiles, moveFiles } from '../api/shell';
@@ -56,8 +57,8 @@ interface ExplorerStore {
   setActiveTab: (tabId: string) => void;
 
   // Per-tab actions
-  navigate: (tabId: string, path: string) => Promise<void>;
-  refresh: (tabId: string) => Promise<void>;
+  navigate: (tabId: string, path: string, preserveView?: boolean) => Promise<void>;
+  refresh: (tabId: string, silent?: boolean) => Promise<void>;
   setSelected: (tabId: string, paths: Set<string>) => void;
   toggleSelected: (tabId: string, path: string) => void;
   selectAll: (tabId: string) => void;
@@ -92,16 +93,25 @@ export const useExplorerStore = create<ExplorerStore>((set, get) => {
 
   const SPECIAL_PATHS = ['this-pc', 'recycle-bin'];
 
-  const loadPath = async (tabId: string, path: string) => {
+  // Per-tab load sequence. Two navigations can be in flight at once (enter a
+  // slow folder, hit Up before it lists): whichever readDir resolves LAST used
+  // to win and stamp currentPath. Only the newest request may commit.
+  const loadSeq = new Map<string, number>();
+  const refreshJobs = new Map<string, (silent?: boolean) => Promise<void>>();
+
+  const loadPath = async (tabId: string, path: string, preserveView = false) => {
+    const seq = (loadSeq.get(tabId) ?? 0) + 1;
+    loadSeq.set(tabId, seq);
     // Special virtual paths don't load a directory
     if (SPECIAL_PATHS.includes(path)) {
       updateTab(tabId, { currentPath: path, entries: [], selectedPaths: new Set(), loading: false, error: null });
       return;
     }
     const showHidden = useSettingsStore.getState().settings.show_hidden;
-    updateTab(tabId, { loading: true, error: null, viewMode: viewModeFor(path) });
+    updateTab(tabId, { loading: true, error: null, viewMode: preserveView ? getTabState(tabId).viewMode : viewModeFor(path) });
     try {
       const listing = await readDir(path, showHidden);
+      if (loadSeq.get(tabId) !== seq || !get().tabStates[tabId]) return;
       updateTab(tabId, {
         currentPath: listing.path,
         entries: listing.entries,
@@ -109,9 +119,15 @@ export const useExplorerStore = create<ExplorerStore>((set, get) => {
         loading: false,
       });
     } catch (e) {
+      if (loadSeq.get(tabId) !== seq || !get().tabStates[tabId]) return;
       updateTab(tabId, { error: String(e), loading: false });
     }
   };
+
+  // The path the tab is AT or heading TO. currentPath lags until readDir
+  // resolves; relative moves (Up) must start from the requested target.
+  const targetPath = (tab: TabExplorerState): string =>
+    tab.history[tab.historyIndex] ?? tab.currentPath;
 
   return {
     tabStates: {},
@@ -130,6 +146,8 @@ export const useExplorerStore = create<ExplorerStore>((set, get) => {
     },
 
     removeTab: (tabId) => {
+      loadSeq.delete(tabId);
+      refreshJobs.delete(tabId);
       set((s) => {
         const { [tabId]: _, ...rest } = s.tabStates;
         return {
@@ -143,7 +161,7 @@ export const useExplorerStore = create<ExplorerStore>((set, get) => {
 
     setActiveTab: (tabId) => set({ activeTabId: tabId }),
 
-    navigate: async (tabId, path) => {
+    navigate: async (tabId, path, preserveView = false) => {
       const tab = getTabState(tabId);
       const newHistory = tab.history.slice(0, tab.historyIndex + 1);
       newHistory.push(path);
@@ -154,19 +172,29 @@ export const useExplorerStore = create<ExplorerStore>((set, get) => {
         canGoBack: newIndex > 0,
         canGoForward: false,
       });
-      await loadPath(tabId, path);
+      await loadPath(tabId, path, preserveView);
     },
 
-    refresh: async (tabId) => {
-      const tab = getTabState(tabId);
-      const showHidden = useSettingsStore.getState().settings.show_hidden;
-      updateTab(tabId, { loading: true, error: null });
-      try {
-        const listing = await readDir(tab.currentPath, showHidden);
-        updateTab(tabId, { entries: listing.entries, loading: false });
-      } catch (e) {
-        updateTab(tabId, { error: String(e), loading: false });
+    refresh: async (tabId, silent = false) => {
+      if (!refreshJobs.has(tabId)) {
+        const refresh = latestTask(async (quiet: boolean, isCurrent) => {
+          const tab = get().tabStates[tabId];
+          if (!tab || SPECIAL_PATHS.includes(tab.currentPath) || (tab.loading && targetPath(tab) !== tab.currentPath)) return;
+          const path = tab.currentPath;
+          const seq = (loadSeq.get(tabId) ?? 0) + 1;
+          loadSeq.set(tabId, seq);
+          const current = () => isCurrent() && loadSeq.get(tabId) === seq && !!get().tabStates[tabId];
+          if (!quiet) updateTab(tabId, { loading: true, error: null });
+          try {
+            const listing = await readDir(path, useSettingsStore.getState().settings.show_hidden);
+            if (current()) updateTab(tabId, { entries: listing.entries, loading: false });
+          } catch (e) {
+            if (current()) updateTab(tabId, { ...(!quiet ? { error: String(e) } : {}), loading: false });
+          }
+        });
+        refreshJobs.set(tabId, (quiet = false) => refresh(quiet));
       }
+      await refreshJobs.get(tabId)!(silent);
     },
 
     goBack: async (tabId) => {
@@ -195,8 +223,10 @@ export const useExplorerStore = create<ExplorerStore>((set, get) => {
 
     goUp: async (tabId) => {
       const tab = getTabState(tabId);
-      const parent = tab.currentPath.replace(/\\[^\\]+\\?$/, '') || 'C:\\';
-      if (parent !== tab.currentPath) {
+      const from = targetPath(tab);
+      let parent = from.replace(/\\[^\\]+\\?$/, '') || 'C:\\';
+      if (/^[A-Za-z]:$/.test(parent)) parent += '\\';
+      if (parent !== from) {
         await get().navigate(tabId, parent);
       }
     },

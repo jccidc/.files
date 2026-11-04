@@ -41,12 +41,11 @@ export const usePreviewStore = create<PreviewState>()(
       setOverlayEntry: (entry) => set({ overlayEntry: entry }),
 
       followSelection: (entry) => {
-        if (!entry) return;
         const { pinned, panelVisible } = get();
         if (pinned) return;
         // Only update preview content if panel is already open
-        if (!entry.is_dir && panelVisible) {
-          set({ previewEntry: entry });
+        if (panelVisible) {
+          set({ previewEntry: entry && !entry.is_dir ? entry : null });
         }
       },
     }),

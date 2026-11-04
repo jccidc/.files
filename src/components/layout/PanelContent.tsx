@@ -38,9 +38,10 @@ export function PanelContent({ panelId }: Props) {
         {activeTab?.type === 'explorer' && (
           <ExplorerTab key={activeTab.id} tab={activeTab} panelId={panelId} />
         )}
-        {activeTab?.type === 'terminal' && (
-          <TerminalTab key={activeTab.id} tab={activeTab} />
-        )}
+        {/* Terminals stay mounted while inactive: unmounting kills the pty session */}
+        {panel?.tabs.filter((t) => t.type === 'terminal').map((t) => (
+          <TerminalTab key={t.id} tab={t} active={t.id === activeTab?.id} />
+        ))}
         {activeTab?.type === 'preview' && activeTab.previewPath && (
           <PreviewRenderer
             key={activeTab.id}

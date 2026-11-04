@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { isModalOpen } from './useModalScope';
 
 interface HotkeyBinding {
   key: string;
@@ -14,6 +15,7 @@ interface HotkeyBinding {
 export function useHotkeys(bindings: HotkeyBinding[]) {
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      if (isModalOpen()) return;
       // Don't intercept shortcuts when typing in text inputs
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;

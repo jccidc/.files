@@ -1,13 +1,15 @@
 import { useEffect, useState, useRef } from 'react';
-import { readTextFile } from '../../api/filesystem';
+import { readTextPreview } from '../../api/filesystem';
 
 interface Props {
   path: string;
   language: string;
+  version?: string;
 }
 
-export function CodePreview({ path, language }: Props) {
+export function CodePreview({ path, language, version }: Props) {
   const [raw, setRaw] = useState<string | null>(null);
+  const [truncated, setTruncated] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [wordWrap, setWordWrap] = useState(true);
@@ -19,13 +21,13 @@ export function CodePreview({ path, language }: Props) {
     setLoading(true);
     setError(null);
 
-    readTextFile(path, 524288)
-      .then((content) => { if (!cancelled) setRaw(content); })
+    readTextPreview(path, 524288)
+      .then(({ content, truncated }) => { if (!cancelled) { setRaw(content); setTruncated(truncated); } })
       .catch((e) => { if (!cancelled) setError(String(e)); })
       .finally(() => { if (!cancelled) setLoading(false); });
 
     return () => { cancelled = true; };
-  }, [path]);
+  }, [path, version]);
 
   const handleCopy = () => {
     if (raw) {
@@ -36,7 +38,7 @@ export function CodePreview({ path, language }: Props) {
     }
   };
 
-  if (loading) {
+  if (loading && raw === null) {
     return <div style={{ color: 'var(--t3)', padding: 16, textAlign: 'center' }}>Loading...</div>;
   }
 
@@ -52,6 +54,8 @@ export function CodePreview({ path, language }: Props) {
         background: 'var(--raised)', fontSize: 11, color: 'var(--t3)',
       }}>
         <span style={{ textTransform: 'uppercase', fontWeight: 500 }}>{language}</span>
+        {truncated && <span>First 512 KiB only · Copy copies displayed text</span>}
+        {loading && <span role="status">Refreshing…</span>}
         <div style={{ flex: 1 }} />
         <button
           onClick={() => setWordWrap(!wordWrap)}

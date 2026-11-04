@@ -3,6 +3,7 @@ import { fuzzyFind, type SearchResult } from '../../api/search';
 import { useExplorerStore, useActiveExplorerState } from '../../stores/explorer';
 
 export function FuzzySearch({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const modalRef = useModalScope(open, onClose);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResult[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -76,6 +77,7 @@ export function FuzzySearch({ open, onClose }: { open: boolean; onClose: () => v
 
   return (
     <div
+      ref={modalRef} role="dialog" aria-modal="true" aria-label="Find files" tabIndex={-1}
       onClick={onClose}
       style={{
         position: 'fixed',
@@ -199,3 +201,4 @@ export function FuzzySearch({ open, onClose }: { open: boolean; onClose: () => v
     </div>
   );
 }
+import { useModalScope } from '../../hooks/useModalScope';

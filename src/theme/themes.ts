@@ -42,7 +42,7 @@ export const THEMES: Record<string, ThemeTokens> = {
     border: '#D0D4DC',
     t1: '#1A1D24',
     t2: '#5C6578',
-    t3: '#8B93A5',
+    t3: '#626C7D',
     accent: '#2563EB',
     aglow: 'rgba(37,99,235,0.10)',
     warm: '#B8860B',

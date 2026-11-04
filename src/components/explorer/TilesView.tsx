@@ -38,6 +38,7 @@ export function TilesView({ entries, selectedPaths, onRowClick, onDoubleClick, o
           <div
             key={entry.path}
             data-filepath={entry.path}
+            data-drop-folder={entry.is_dir ? entry.path : undefined}
             onClick={(e) => onRowClick(entry, idx, e)}
             onDoubleClick={() => onDoubleClick(entry)}
             onContextMenu={(e) => { e.preventDefault(); onContextMenu(e, entry); }}

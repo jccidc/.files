@@ -64,7 +64,7 @@ export function PreviewPanel() {
 
   return (
     <div style={{
-      width: panelWidth, minWidth: 250, maxWidth: '50vw', height: '100%',
+      width: panelWidth, minWidth: 180, maxWidth: 'min(50vw, max(180px, calc(100vw - 540px)))', height: '100%',
       display: 'flex', flexDirection: 'column',
       borderLeft: '1px solid var(--border)',
       background: 'var(--surface)',

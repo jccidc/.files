@@ -26,6 +26,7 @@ export function ImagePreview({ path, name, version }: Props) {
   }, []);
 
   useEffect(() => { resetView(); setLoadError(false); }, [path, resetView]);
+  useEffect(() => { setLoadError(false); }, [version]);
 
   const handleWheel = useCallback((e: React.WheelEvent) => {
     e.preventDefault();

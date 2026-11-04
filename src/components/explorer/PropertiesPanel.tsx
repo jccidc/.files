@@ -43,6 +43,7 @@ interface PropertiesPanelProps {
 }
 
 export function PropertiesPanel({ path, onClose }: PropertiesPanelProps) {
+  const modalRef = useModalScope(true, onClose);
   const [props, setProps] = useState<FileProps | null>(null);
   const [dirStats, setDirStats] = useState<DirStats | null>(null);
   const [loading, setLoading] = useState(true);
@@ -64,6 +65,7 @@ export function PropertiesPanel({ path, onClose }: PropertiesPanelProps) {
 
   return createPortal(
     <div
+      ref={modalRef} role="dialog" aria-modal="true" aria-label="Properties" tabIndex={-1}
       style={{
         position: 'fixed', inset: 0, zIndex: 2000,
         display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -153,3 +155,4 @@ function AttrCheckbox({ label, checked, path, attr }: { label: string; checked: 
     </label>
   );
 }
+import { useModalScope } from '../../hooks/useModalScope';

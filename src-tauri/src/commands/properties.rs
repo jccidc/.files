@@ -38,7 +38,11 @@ pub struct FileProperties {
 
 /// Get detailed drive properties
 #[tauri::command]
-pub fn get_drive_properties(letter: String) -> Result<DriveProperties, String> {
+pub async fn get_drive_properties(letter: String) -> Result<DriveProperties, String> {
+    crate::utils::background::run("get_drive_properties", move || get_drive_properties_blocking(letter)).await
+}
+
+pub(crate) fn get_drive_properties_blocking(letter: String) -> Result<DriveProperties, String> {
     let drive_char = letter.chars().next().ok_or("Empty drive letter")?;
     let script = format!(
         r#"
@@ -54,10 +58,12 @@ pub fn get_drive_properties(letter: String) -> Result<DriveProperties, String> {
         letter = drive_char.to_uppercase()
     );
 
-    let output = std::process::Command::new("powershell")
+    let output = crate::utils::process::output_with_timeout(
+        std::process::Command::new("powershell")
         .args(["-NoProfile", "-Command", &script])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
+        .creation_flags(CREATE_NO_WINDOW),
+        std::time::Duration::from_secs(15),
+    )
         .map_err(|e| e.to_string())?;
 
     let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
@@ -82,7 +88,11 @@ pub fn get_drive_properties(letter: String) -> Result<DriveProperties, String> {
 
 /// Get all drives with their properties
 #[tauri::command]
-pub fn get_all_drive_properties() -> Result<Vec<DriveProperties>, String> {
+pub async fn get_all_drive_properties() -> Result<Vec<DriveProperties>, String> {
+    crate::utils::background::run("get_all_drive_properties", move || get_all_drive_properties_blocking()).await
+}
+
+pub(crate) fn get_all_drive_properties_blocking() -> Result<Vec<DriveProperties>, String> {
     let script = r#"
     Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Root -match '^[A-Z]:\\$' } | ForEach-Object {
         $letter = $_.Name
@@ -95,10 +105,12 @@ pub fn get_all_drive_properties() -> Result<Vec<DriveProperties>, String> {
     }
     "#;
 
-    let output = std::process::Command::new("powershell")
+    let output = crate::utils::process::output_with_timeout(
+        std::process::Command::new("powershell")
         .args(["-NoProfile", "-Command", script])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
+        .creation_flags(CREATE_NO_WINDOW),
+        std::time::Duration::from_secs(15),
+    )
         .map_err(|e| e.to_string())?;
 
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -125,7 +137,11 @@ pub fn get_all_drive_properties() -> Result<Vec<DriveProperties>, String> {
 
 /// Get file/folder properties (in-app, not OS dialog)
 #[tauri::command]
-pub fn get_file_properties(path: String) -> Result<FileProperties, String> {
+pub async fn get_file_properties(path: String) -> Result<FileProperties, String> {
+    crate::utils::background::run("get_file_properties", move || get_file_properties_blocking(path)).await
+}
+
+pub(crate) fn get_file_properties_blocking(path: String) -> Result<FileProperties, String> {
     let p = Path::new(&path);
     if !p.exists() {
         return Err(format!("Path does not exist: {}", path));

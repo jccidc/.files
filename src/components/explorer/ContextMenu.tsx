@@ -9,8 +9,12 @@ interface ContextMenuProps {
   entry: FileEntry | null;
   onClose: () => void;
   onOpen: (entry: FileEntry) => void;
+  onRename: (entry: FileEntry) => void;
+  onDelete: (paths: string[]) => void;
   onCopyPath: (path: string) => void;
   onRefresh: () => void;
+  showHidden?: boolean;
+  onToggleHidden?: () => void;
   onNewTerminal: (cwd: string) => void;
   onPreviewInTab?: (entry: FileEntry) => void;
   onPinToQuickAccess?: (path: string) => void;
@@ -46,7 +50,7 @@ interface MenuItem {
   submenu?: { label: string; icon?: string; action: () => void; active?: boolean }[];
 }
 
-export function ContextMenu({ x, y, entry, onClose, onOpen, onCopyPath, onRefresh, onNewTerminal, onPreviewInTab, onPinToQuickAccess, isPinned, onGitStage, onGitDiscard, gitFileStatus, onCut, onCopy, onPaste, canPaste, onProperties, onNewFolder, onNewFile, onOpenWith, onCompress, onExtract, onCreateShortcut, onOpenTerminalHere: _onOpenTerminalHere, selectedPaths, onTag, currentTags }: ContextMenuProps) {
+export function ContextMenu({ x, y, entry, onClose, onOpen, onRename, onDelete, onCopyPath, onRefresh, onNewTerminal, onPreviewInTab, onPinToQuickAccess, isPinned, onGitStage, onGitDiscard, gitFileStatus, onCut, onCopy, onPaste, canPaste, onProperties, onNewFolder, onNewFile, onOpenWith, onCompress, onExtract, onCreateShortcut, onOpenTerminalHere: _onOpenTerminalHere, selectedPaths, onTag, currentTags, showHidden, onToggleHidden }: ContextMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -61,11 +65,12 @@ export function ContextMenu({ x, y, entry, onClose, onOpen, onCopyPath, onRefres
     // is underneath it (e.g. QuickPreview's window-level Escape handler)
     const escHandler = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
     // Use requestAnimationFrame to avoid catching the same mousedown that opened us
-    requestAnimationFrame(() => {
+    const frame = requestAnimationFrame(() => {
       document.addEventListener('mousedown', handler);
     });
     document.addEventListener('keydown', escHandler);
     return () => {
+      cancelAnimationFrame(frame);
       document.removeEventListener('mousedown', handler);
       document.removeEventListener('keydown', escHandler);
     };
@@ -105,11 +110,11 @@ export function ContextMenu({ x, y, entry, onClose, onOpen, onCopyPath, onRefres
     // Rename / Delete
     items.push({ label: 'Rename', shortcut: 'F2', action: () => {
       onClose();
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2' }));
+      onRename(entry);
     }});
     items.push({ label: 'Delete', shortcut: 'Del', danger: true, action: () => {
       onClose();
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete' }));
+      onDelete(selectedPaths?.includes(entry.path) ? selectedPaths : [entry.path]);
     }});
     items.push({ label: '', action: () => {}, separator: true });
 
@@ -204,6 +209,9 @@ export function ContextMenu({ x, y, entry, onClose, onOpen, onCopyPath, onRefres
     }
   }
 
+  if (onToggleHidden) {
+    items.push({ label: 'Show Hidden Files', shortcut: showHidden ? 'On' : 'Off', action: () => { onToggleHidden(); onClose(); } });
+  }
   items.push({ label: 'Refresh', shortcut: 'F5', action: () => { onRefresh(); onClose(); } });
 
   const [hoveredSubmenu, setHoveredSubmenu] = useState<number | null>(null);
@@ -217,6 +225,7 @@ export function ContextMenu({ x, y, entry, onClose, onOpen, onCopyPath, onRefres
   return createPortal(
     <div
       ref={ref}
+      data-command-menu="true"
       style={{
         position: 'fixed', left: adjustedX, top: adjustedY, zIndex: 1000,
         minWidth: menuWidth, background: 'var(--surface)', border: '1px solid var(--border)',

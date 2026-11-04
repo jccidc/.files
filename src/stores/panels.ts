@@ -17,6 +17,8 @@ interface PanelsState {
   setActiveTab: (panelId: string, tabId: string) => void;
   updateTab: (panelId: string, tabId: string, updates: Partial<Tab>) => void;
   pinTab: (panelId: string, tabId: string) => void;
+  /** Drop `tabId` before/after `targetTabId` in the same panel. Pinned tabs stay ahead of unpinned. */
+  reorderTab: (panelId: string, tabId: string, targetTabId: string, side: 'before' | 'after') => void;
   moveTabToPanel: (fromPanelId: string, tabId: string, toPanelId: string) => void;
 
   // Helpers
@@ -75,6 +77,8 @@ export const usePanelsStore = create<PanelsState>()(
           if (!panel) return s;
           const idx = panel.tabs.findIndex((t) => t.id === tabId);
           if (idx === -1) return s;
+          // Pinned tabs never close (X hidden, middle-click, Ctrl+W). Unpin first.
+          if (panel.tabs[idx].pinned) return s;
 
           const next = panel.tabs.filter((t) => t.id !== tabId);
           let nextActive = panel.activeTabId;
@@ -153,6 +157,21 @@ export const usePanelsStore = create<PanelsState>()(
               [panelId]: { ...panel, tabs: next },
             },
           };
+        }),
+
+      reorderTab: (panelId, tabId, targetTabId, side) =>
+        set((s) => {
+          const panel = s.panels[panelId];
+          if (!panel || tabId === targetTabId) return s;
+          const tab = panel.tabs.find((t) => t.id === tabId);
+          if (!tab) return s;
+          const rest = panel.tabs.filter((t) => t.id !== tabId);
+          const ti = rest.findIndex((t) => t.id === targetTabId);
+          if (ti === -1) return s;
+          rest.splice(side === 'before' ? ti : ti + 1, 0, tab);
+          // Pinned tabs always lead; a tab dropped across the boundary lands at its group's edge.
+          const next = [...rest.filter((t) => t.pinned), ...rest.filter((t) => !t.pinned)];
+          return { panels: { ...s.panels, [panelId]: { ...panel, tabs: next } } };
         }),
 
       moveTabToPanel: (fromPanelId, tabId, toPanelId) => {

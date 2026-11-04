@@ -8,6 +8,7 @@ export type FilePreviewType =
   | { kind: 'pdf' }
   | { kind: 'docx' }
   | { kind: 'xlsx' }
+  | { kind: 'msg' }
   | { kind: 'video'; mime: string }
   | { kind: 'audio'; mime: string }
   | { kind: 'folder' }
@@ -61,6 +62,7 @@ export function getFileType(entry: FileEntry): FilePreviewType {
   if (ext === 'svg') return { kind: 'svg' };
   if (ext === 'md' || ext === 'mdx' || ext === 'markdown') return { kind: 'markdown' };
   if (ext === 'pdf') return { kind: 'pdf' };
+  if (ext === 'msg') return { kind: 'msg' };
   if (ext === 'docx') return { kind: 'docx' };
   if (ext === 'xlsx' || ext === 'xls') return { kind: 'xlsx' };
   if (imageExts.has(ext)) return { kind: 'image' };

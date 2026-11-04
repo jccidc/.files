@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
+import { useModalScope } from '../../hooks/useModalScope';
 import { useSettingsStore } from '../../stores/settings';
 import { THEMES, ACCENT_PRESETS, deriveTokens, resolveTheme, validateThemeJson, applyTheme } from '../../theme/themes';
 import type { ThemeTokens } from '../../types';
@@ -7,9 +8,10 @@ import { isDefaultFolderHandler, setDefaultFolderHandler } from '../../api/regis
 import { listSystemFonts, installCustomFont, removeCustomFont } from '../../api/fonts';
 import type { CloudSource, CustomFont } from '../../types';
 
-type Section = 'appearance' | 'explorer' | 'terminal' | 'keybindings' | 'cloud';
+type Section = 'appearance' | 'explorer' | 'sidebar' | 'terminal' | 'keybindings' | 'cloud';
 
 const NAV_ITEMS: { id: Section; label: string; icon: React.ReactNode }[] = [
+  { id: 'sidebar', label: 'Sidebar', icon: <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"><rect x="2" y="2" width="12" height="12" rx="2" /><path d="M6 2v12" /></svg> },
   {
     id: 'appearance',
     label: 'Appearance',
@@ -85,7 +87,9 @@ interface Props {
 }
 
 export function SettingsPanel({ open, onClose }: Props) {
+  const modalRef = useModalScope(open, onClose);
   const settings = useSettingsStore((s) => s.settings);
+  const saveError = useSettingsStore(s => s.saveError);
   const update = useSettingsStore((s) => s.update);
   const reset = useSettingsStore((s) => s.reset);
   const exportSettings = useSettingsStore((s) => s.exportSettings);
@@ -366,6 +370,7 @@ export function SettingsPanel({ open, onClose }: Props) {
 
   return (
     <div
+      ref={modalRef} role="dialog" aria-modal="true" aria-label="Settings" tabIndex={-1}
       style={{
         position: 'fixed', inset: 0, zIndex: 1000, display: 'flex',
         alignItems: 'center', justifyContent: 'center',
@@ -373,6 +378,7 @@ export function SettingsPanel({ open, onClose }: Props) {
       }}
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
     >
+      {saveError && <div role="alert" style={{ position: 'absolute', top: 12, color: 'var(--red)', background: 'var(--base)', padding: 12, zIndex: 2 }}>{saveError}</div>}
       <div style={{
         width: 780, maxWidth: '92vw', height: 600, maxHeight: '90vh',
         background: 'var(--base)', border: '1px solid var(--border)',
@@ -1378,6 +1384,22 @@ export function SettingsPanel({ open, onClose }: Props) {
                 </select>
               </div>
 
+            </>
+          )}
+
+          {section === 'sidebar' && (
+            <>
+              {sectionTitle('Sidebar Sections')}
+              <p style={{ fontSize: 12, color: 'var(--t2)' }}>Hide sections without disconnecting accounts or removing saved items. Restore them here anytime.</p>
+              {Object.entries({ home: 'Home', folders: 'Standard folders', 'this-pc': 'This PC', sources: 'Sources', 'quick-access': 'Quick Access', cloud: 'Cloud (includes GitHub)', github: 'GitHub', git: 'Git', recents: 'Recents' }).map(([id, label]) => (
+                <label key={id} style={rowStyle}>
+                  <span>{label}</span>
+                  <input type="checkbox" checked={!(settings.hidden_sidebar_sections || []).includes(id)} onChange={e => {
+                    const hidden = settings.hidden_sidebar_sections || [];
+                    update({ hidden_sidebar_sections: e.target.checked ? hidden.filter(item => item !== id) : [...hidden, id] });
+                  }} />
+                </label>
+              ))}
               {sectionTitle('Sidebar Folders')}
               <div style={{ fontSize: 11, color: 'var(--t3)', marginBottom: 8 }}>Choose which folders appear in the sidebar</div>
               {['Desktop', 'Documents', 'Downloads', 'Pictures', 'Music', 'Videos', 'Recycle Bin'].map((folder) => {

@@ -11,6 +11,7 @@ interface Command {
 }
 
 export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const modalRef = useModalScope(open, onClose);
   const [query, setQuery] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -146,6 +147,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
 
   return (
     <div
+      ref={modalRef} role="dialog" aria-modal="true" aria-label="Commands" tabIndex={-1}
       onClick={onClose}
       style={{
         position: 'fixed', inset: 0, zIndex: 999,
@@ -207,3 +209,4 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     </div>
   );
 }
+import { useModalScope } from '../../hooks/useModalScope';

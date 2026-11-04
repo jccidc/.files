@@ -49,7 +49,9 @@ export function useTheme() {
 
   // UI scale
   useEffect(() => {
-    document.documentElement.style.fontSize = `${(uiScale / 100) * 13}px`;
+    document.documentElement.style.fontSize = '13px';
+    import('@tauri-apps/api/webview').then(({ getCurrentWebview }) => getCurrentWebview().setZoom(Math.max(0.8, Math.min(1.5, uiScale / 100))))
+      .catch(error => console.warn('UI zoom unavailable:', error));
   }, [uiScale]);
 
   // Window vibrancy effect (Tauri native)
