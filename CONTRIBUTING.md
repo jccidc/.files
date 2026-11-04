@@ -23,7 +23,7 @@ Have an idea? Open an issue with the **feature request** label. Describe:
 
 ## Code Contributions
 
-This is a closed-source project. The source code is not available for pull requests at this time. If you have a specific fix or improvement in mind, describe it in an issue and we can discuss it.
+Source code is available in this repository under the [MIT License](LICENSE). If you have a specific fix or improvement in mind, describe it in an issue so we can discuss the scope before implementation.
 
 ## Questions & Support
 
