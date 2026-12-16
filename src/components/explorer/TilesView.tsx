@@ -1,3 +1,4 @@
+import { Windowed } from './Windowed';
 import { FileIcon } from '../common/FileIcon';
 import { InlineRename } from './InlineRename';
 import { useSettingsStore } from '../../stores/settings';
@@ -28,11 +29,10 @@ function formatDate(iso: string): string {
 export function TilesView({ entries, selectedPaths, onRowClick, onDoubleClick, onContextMenu, renamingPath, onRenameDone }: TilesViewProps) {
   const s = (useSettingsStore((st) => st.settings.icon_scale) || 100) / 100;
   return (
-    <div style={{
-      display: 'flex', flexWrap: 'wrap', gap: 6, padding: 12,
-      flex: 1, overflowY: 'auto', alignContent: 'flex-start',
-    }}>
-      {entries.map((entry, idx) => {
+    <Windowed entries={entries} width={260} height={Math.max(68,Math.round(36*s)+20)} gap={6} style={{margin:8,overflowX:'hidden'}}
+      focus={renamingPath || selectedPaths.values().next().value}
+      empty={<div style={{padding:24,color:'var(--t3)'}}>Empty directory</div>}>
+      {(entry, idx) => {
         const selected = selectedPaths.has(entry.path);
         return (
           <div
@@ -80,10 +80,7 @@ export function TilesView({ entries, selectedPaths, onRowClick, onDoubleClick, o
             </div>
           </div>
         );
-      })}
-      {entries.length === 0 && (
-        <div style={{ padding: 24, color: 'var(--t3)', width: '100%', textAlign: 'center' }}>Empty directory</div>
-      )}
-    </div>
+      }}
+    </Windowed>
   );
 }

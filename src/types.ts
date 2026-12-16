@@ -73,6 +73,14 @@ export interface CustomFont {
   file: string;  // filename in app fonts dir
 }
 
+export interface FolderAppearance {
+  color?: string;
+  symbol?: string;
+  image_path?: string;
+  pack_id?: string;
+  pack_role?: string;
+}
+
 export const TAG_TYPES = {
   important: { icon: '\u2757', label: 'Important', color: '#F87171' },
   archive:   { icon: '\uD83D\uDCE6', label: 'Archive', color: '#FBBF24' },
@@ -106,6 +114,10 @@ export interface AppSettings {
   border_radius: number;       // 0-12
   density: string;             // 'compact' | 'comfortable' | 'spacious'
   icon_theme: string;          // 'minimal' | 'colorful' | 'monochrome'
+  icon_pack: string;           // empty uses the built-in icon styles
+  folder_style: string;       // 'classic' | 'material' | 'outline'
+  folder_color: string;       // empty follows the existing theme
+  folder_icons: Record<string, FolderAppearance>;
   // Radical theming
   accent_secondary: string;    // second accent color for gradient mode
   gradient_accent: boolean;    // blend accent -> accent_secondary across UI
@@ -168,7 +180,16 @@ export interface FolderViewPref {
   recursive?: boolean;
 }
 
-export type TabType = 'explorer' | 'terminal' | 'preview';
+export type TabType = 'explorer' | 'terminal' | 'preview' | 'github';
+
+export interface GitHubLocation {
+  viewMode?: 'details' | 'columns';
+  previewVisible?: boolean;
+  repo: import('./api/cloud').GitHubRepo;
+  branch: string;
+  path: string;
+  source: 'github' | 'local';
+}
 
 export interface Tab {
   id: string;
@@ -176,6 +197,8 @@ export interface Tab {
   title: string;
   path?: string;
   previewPath?: string;
+  workspaceView?: import('./stores/explorer').ViewMode;
+  github?: GitHubLocation;
   pinned: boolean;
 }
 

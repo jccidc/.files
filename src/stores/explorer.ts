@@ -52,7 +52,7 @@ interface ExplorerStore {
   clipboardMode: 'copy' | 'cut' | null;
 
   // Tab lifecycle
-  initTab: (tabId: string, initialPath?: string) => void;
+  initTab: (tabId: string, initialPath?: string, mode?:ViewMode) => void;
   removeTab: (tabId: string) => void;
   setActiveTab: (tabId: string) => void;
 
@@ -110,7 +110,7 @@ export const useExplorerStore = create<ExplorerStore>((set, get) => {
     const showHidden = useSettingsStore.getState().settings.show_hidden;
     updateTab(tabId, { loading: true, error: null, viewMode: preserveView ? getTabState(tabId).viewMode : viewModeFor(path) });
     try {
-      const listing = await readDir(path, showHidden);
+      const listing = await readDir(path, showHidden, true);
       if (loadSeq.get(tabId) !== seq || !get().tabStates[tabId]) return;
       updateTab(tabId, {
         currentPath: listing.path,
@@ -135,11 +135,13 @@ export const useExplorerStore = create<ExplorerStore>((set, get) => {
     clipboardPaths: [],
     clipboardMode: null,
 
-    initTab: (tabId, initialPath) => {
+    initTab: (tabId, initialPath, mode) => {
       const existing = get().tabStates[tabId];
       if (!existing) {
+        const initial = createTabState(initialPath);
+        if (mode) initial.viewMode = mode;
         set((s) => ({
-          tabStates: { ...s.tabStates, [tabId]: createTabState(initialPath) },
+          tabStates: { ...s.tabStates, [tabId]: initial },
           activeTabId: s.activeTabId || tabId,
         }));
       }
@@ -186,7 +188,7 @@ export const useExplorerStore = create<ExplorerStore>((set, get) => {
           const current = () => isCurrent() && loadSeq.get(tabId) === seq && !!get().tabStates[tabId];
           if (!quiet) updateTab(tabId, { loading: true, error: null });
           try {
-            const listing = await readDir(path, useSettingsStore.getState().settings.show_hidden);
+            const listing = await readDir(path, useSettingsStore.getState().settings.show_hidden, true);
             if (current()) updateTab(tabId, { entries: listing.entries, loading: false });
           } catch (e) {
             if (current()) updateTab(tabId, { ...(!quiet ? { error: String(e) } : {}), loading: false });

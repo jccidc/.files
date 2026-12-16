@@ -1,15 +1,23 @@
+import { useLayoutEditor } from '../../stores/layoutEditor';
+import { useWorkbench } from '../../stores/workbench';
 import { usePanelsStore } from '../../stores/panels';
 import { useLayoutStore } from '../../stores/layout';
 import { ExplorerTab } from '../explorer/ExplorerTab';
 import { TerminalTab } from '../terminal/TerminalTab';
 import { PreviewRenderer } from '../preview/PreviewRenderer';
 import { PanelTabBar } from './PanelTabBar';
+import { GitHubBrowser } from '../github/GitHubBrowser';
 
 interface Props {
   panelId: string;
 }
 
 export function PanelContent({ panelId }: Props) {
+  const placement = useLayoutEditor(s=>s.draft?.placement);
+  const savedVertical = useWorkbench(s=>s.vertical);
+  const vertical = placement ? placement === 'left' : savedVertical;
+  const savedBottom = useWorkbench(s=>s.bottom);
+  const bottom = placement ? placement === 'bottom' : savedBottom;
   const panel = usePanelsStore((s) => s.panels[panelId]);
   const closePanel = useLayoutStore((s) => s.closePanel);
   const panelIds = useLayoutStore.getState().getPanelIds();
@@ -29,7 +37,7 @@ export function PanelContent({ panelId }: Props) {
     <div
       onClick={() => focusPanel(panelId)}
       style={{
-        display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden',
+        display: 'flex', flexDirection: vertical ? 'row' : bottom ? 'column-reverse' : 'column', height: '100%', overflow: 'hidden',
         minWidth: 200, minHeight: 120,
       }}
     >
@@ -38,6 +46,7 @@ export function PanelContent({ panelId }: Props) {
         {activeTab?.type === 'explorer' && (
           <ExplorerTab key={activeTab.id} tab={activeTab} panelId={panelId} />
         )}
+        {activeTab?.type === 'github' && activeTab.github && <GitHubBrowser key={activeTab.id} tab={activeTab} panelId={panelId} />}
         {/* Terminals stay mounted while inactive: unmounting kills the pty session */}
         {panel?.tabs.filter((t) => t.type === 'terminal').map((t) => (
           <TerminalTab key={t.id} tab={t} active={t.id === activeTab?.id} />

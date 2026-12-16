@@ -957,7 +957,7 @@ dependencies = [
 
 [[package]]
 name = "dotfiles"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "base64 0.22.1",
  "bzip2",
@@ -974,7 +974,9 @@ dependencies = [
  "natord",
  "notify",
  "notify-debouncer-full",
+ "png 0.18.1",
  "portable-pty",
+ "quick-xml 0.39.2",
  "reqwest 0.12.28",
  "serde",
  "serde_json",

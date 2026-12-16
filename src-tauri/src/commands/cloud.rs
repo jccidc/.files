@@ -47,33 +47,13 @@ pub async fn github_list_repos(pat: String, page: u32) -> Result<Vec<GitHubRepo>
         return Err("GitHub PAT is required".into());
     }
 
-    let client = reqwest::Client::new();
-    let resp = client
-        .get("https://api.github.com/user/repos")
-        .query(&[
-            ("per_page", "50"),
-            ("page", &page.to_string()),
-            ("sort", "updated"),
-            ("affiliation", "owner,collaborator,organization_member"),
-        ])
-        .header("Authorization", format!("Bearer {}", pat.trim()))
-        .header("Accept", "application/vnd.github+json")
-        .header("User-Agent", "dotfiles-app/0.1")
-        .header("X-GitHub-Api-Version", "2022-11-28")
-        .send()
-        .await
-        .map_err(|e| format!("GitHub API request failed: {}", e))?;
-
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let body = resp.text().await.unwrap_or_default();
-        return Err(format!("GitHub API error {}: {}", status, body));
-    }
-
-    let repos: Vec<serde_json::Value> = resp
-        .json()
-        .await
-        .map_err(|e| format!("Failed to parse GitHub response: {}", e))?;
+    let mut url = reqwest::Url::parse("https://api.github.com/user/repos").unwrap();
+    url.query_pairs_mut().append_pair("per_page", "100")
+        .append_pair("page", &page.max(1).to_string()).append_pair("sort", "updated")
+        .append_pair("affiliation", "owner,collaborator,organization_member");
+    let repos: Vec<serde_json::Value> = super::github::json_response(
+        super::github::request(url, &pat, false).await?
+    ).await?;
 
     let result = repos
         .into_iter()

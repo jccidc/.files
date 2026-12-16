@@ -1,0 +1,71 @@
+.workspace-bar {
+  display: flex;
+  align-items: center;
+  flex: none;
+  height: 32px;
+  gap: 6px;
+  padding: 0 8px;
+  color: var(--t2);
+  background: var(--base);
+  border-bottom: 1px solid var(--border);
+}
+.workspace-bar button {
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  padding: 2px 9px;
+  height: 24px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.workspace-bar button:hover {
+  background: var(--hover);
+  color: var(--t1);
+}
+.workspace-bar button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.workspace-bar .workspace-manage,
+.workspace-bar .workspace-add {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 5px;
+  flex-shrink: 0;
+}
+.workspace-bar .workspace-manage {
+  font-weight: 600;
+}
+.workspace-names {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-left: 1px solid var(--border);
+  padding-left: 7px;
+}
+.workspace-names button {
+  flex: none;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.workspace-names [aria-current='true'] {
+  background: color-mix(in srgb, var(--accent) 16%, var(--base));
+  border-color: color-mix(in srgb, var(--accent) 52%, var(--border));
+  color: var(--t1);
+  font-weight: 600;
+}
+@container (max-width:290px) {
+  .workspace-bar .workspace-add {
+    font-size: 0;
+    gap: 0;
+  }
+}

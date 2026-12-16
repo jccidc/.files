@@ -1,4 +1,7 @@
+import { LayoutEditor } from './components/layout/LayoutEditor';
+import { useLayoutEditor } from './stores/layoutEditor';
 import { useEffect, useState, useMemo } from 'react';
+import { FolderAppearancePanel } from './components/settings/FolderAppearancePanel';
 import { listen } from '@tauri-apps/api/event';
 import './theme/tokens.css';
 import { Titlebar, FooterWidgets } from './components/titlebar/Titlebar';
@@ -15,21 +18,32 @@ import { useSettingsStore } from './stores/settings';
 import { useExplorerStore } from './stores/explorer';
 import { usePanelsStore } from './stores/panels';
 import { usePreviewStore } from './stores/preview';
+import { Workbench, ToolLayout } from './components/common/Workbench';
 import { ProgressPanel } from './components/common/ProgressPanel';
 
+function focusedExplorerId() {
+  const tab = usePanelsStore.getState().getFocusedActiveTab();
+  return tab?.type === 'explorer' || tab?.github?.source === 'local' ? tab.id : null;
+}
+
 function App() {
+  const editing = useLayoutEditor(s=>!!s.draft);
   const sidebarVisible = useLayoutStore((s) => s.sidebarVisible);
   const toggleSidebar = useLayoutStore((s) => s.toggleSidebar);
   const load = useSettingsStore((s) => s.load);
   const activeTabId = useExplorerStore((s) => s.activeTabId);
   const refresh = () => {
-    const tid = useExplorerStore.getState().activeTabId;
+    const tid = focusedExplorerId();
     if (tid) useExplorerStore.getState().refresh(tid);
   };
   const [searchOpen, setSearchOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const previewPanelVisible = usePreviewStore((s) => s.panelVisible);
+  const remoteGitHubFocused = usePanelsStore(s => {
+    const panel = s.focusedPanelId ? s.panels[s.focusedPanelId] : undefined;
+    return panel?.tabs.find(t => t.id === panel.activeTabId)?.github?.source === 'github';
+  });
   const togglePreviewPanel = usePreviewStore((s) => s.togglePanel);
 
   const splitPanel = useLayoutStore((s) => s.splitPanel);
@@ -126,6 +140,7 @@ function App() {
       },
       {
         key: 'F5',
+        enabled: () => focusedExplorerId() !== null,
         handler: () => refresh(),
       },
       {
@@ -135,9 +150,10 @@ function App() {
       },
       {
         key: 'a',
+        enabled: () => focusedExplorerId() !== null,
         ctrl: true,
         handler: () => {
-          const tid = useExplorerStore.getState().activeTabId;
+          const tid = focusedExplorerId();
           if (tid) useExplorerStore.getState().selectAll(tid);
         },
       },
@@ -184,33 +200,37 @@ function App() {
       },
       {
         key: 'ArrowLeft',
+        enabled: () => focusedExplorerId() !== null,
         alt: true,
         handler: () => {
-          const tid = useExplorerStore.getState().activeTabId;
+          const tid = focusedExplorerId();
           if (tid) useExplorerStore.getState().goBack(tid);
         },
       },
       {
         key: 'ArrowRight',
+        enabled: () => focusedExplorerId() !== null,
         alt: true,
         handler: () => {
-          const tid = useExplorerStore.getState().activeTabId;
+          const tid = focusedExplorerId();
           if (tid) useExplorerStore.getState().goForward(tid);
         },
       },
       {
         key: 'ArrowUp',
+        enabled: () => focusedExplorerId() !== null,
         alt: true,
         handler: () => {
-          const tid = useExplorerStore.getState().activeTabId;
+          const tid = focusedExplorerId();
           if (tid) useExplorerStore.getState().goUp(tid);
         },
       },
       {
         key: 'Home',
+        enabled: () => focusedExplorerId() !== null,
         alt: true,
         handler: () => {
-          const tid = useExplorerStore.getState().activeTabId;
+          const tid = focusedExplorerId();
           if (tid) useExplorerStore.getState().goHome(tid);
         },
       },
@@ -234,22 +254,26 @@ function App() {
         position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 0,
         backgroundImage: 'var(--bg-pattern)',
         backgroundSize: 'var(--bg-pattern-size)',
+        backgroundPosition: 'var(--bg-pattern-position, 0 0)',
+        backgroundRepeat: 'var(--bg-pattern-repeat, repeat)',
         opacity: 'var(--bg-opacity)' as any,
       }} />
       {/* App content — above background layers */}
       <div style={{ display: 'flex', flexDirection: 'column', flex: 1, overflow: 'hidden', position: 'relative', zIndex: 1 }}>
         <Titlebar onOpenSettings={() => setSettingsOpen(true)} />
         <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
-          {sidebarVisible && <Sidebar />}
+          {(editing || sidebarVisible) && <Sidebar />}
           <PanelContainer />
-          {previewPanelVisible && <PreviewPanel />}
+          {!editing && previewPanelVisible && !remoteGitHubFocused && <PreviewPanel />}
         </div>
-        <StatusBar />
-        <FooterWidgets />
+        {editing ? <LayoutEditor /> : <><StatusBar /><FooterWidgets /></>}
       </div>
       <FuzzySearch open={searchOpen} onClose={() => setSearchOpen(false)} />
       <SettingsPanel open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <ToolLayout />
+      <Workbench />
       <ProgressPanel />
+      <FolderAppearancePanel />
     </div>
   );
 }

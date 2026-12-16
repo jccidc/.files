@@ -1,22 +1,18 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useSettingsStore } from '../../stores/settings';
 import { getIcon } from 'material-file-icons';
 import type { FileEntry } from '../../types';
-
-const RAINBOW_PALETTE = ['#F87171', '#FB923C', '#FACC15', '#4ADE80', '#22D3EE', '#818CF8', '#E879F9'];
-
-// Deterministic color from folder name
-function rainbowColor(name: string): string {
-  let hash = 0;
-  for (let i = 0; i < name.length; i++) hash = ((hash << 5) - hash + name.charCodeAt(i)) | 0;
-  return RAINBOW_PALETTE[Math.abs(hash) % RAINBOW_PALETTE.length];
-}
+import { FolderIcon } from './FolderIcon';
+import { filePackRole, iconPackAsset } from '../../theme/iconPacks';
 
 // Smaller icon for list view (16x16 at 100% icon scale)
 export function FileIcon({ entry, size }: { entry: FileEntry; size?: number }) {
   const iconTheme = useSettingsStore((s) => s.settings.icon_theme) || 'minimal';
-  const rainbowFolders = useSettingsStore((s) => s.settings.rainbow_folders);
   const iconScale = useSettingsStore((s) => s.settings.icon_scale);
+  const iconPack = useSettingsStore(s => s.settings.icon_pack);
+  const [failedImage, setFailedImage] = useState('');
+  const packRole = filePackRole(entry.name, entry.extension);
+  const packImage = iconPackAsset(iconPack, packRole);
   // No explicit size = list-view default, which follows the Icon Size setting
   // (grid/tiles pass explicit pre-scaled sizes)
   size = size ?? Math.round(16 * ((iconScale || 100) / 100));
@@ -26,23 +22,7 @@ export function FileIcon({ entry, size }: { entry: FileEntry; size?: number }) {
     return getIcon(entry.name).svg;
   }, [entry.name, entry.is_dir, entry.extension]);
 
-  // Folders -- keep existing SVG icons
-  if (entry.is_dir) {
-    const baseColor = iconTheme === 'monochrome' ? 'var(--t2)' : 'var(--warm)';
-    const color = rainbowFolders && iconTheme !== 'monochrome' ? rainbowColor(entry.name) : baseColor;
-    if (iconTheme === 'monochrome') {
-      return (
-        <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke={color} strokeWidth="1.2" style={{ flexShrink: 0 }}>
-          <path d="M1.5 3a1 1 0 011-1H6l1.5 1.5H13.5a1 1 0 011 1V13a1 1 0 01-1 1h-12a1 1 0 01-1-1V3z" />
-        </svg>
-      );
-    }
-    return (
-      <svg width={size} height={size} viewBox="0 0 16 16" fill={color} stroke="none" style={{ flexShrink: 0 }}>
-        <path d="M1.5 3a1 1 0 011-1H6l1.5 1.5H13.5a1 1 0 011 1V13a1 1 0 01-1 1h-12a1 1 0 01-1-1V3z" />
-      </svg>
-    );
-  }
+  if (entry.is_dir) return <FolderIcon path={entry.path} name={entry.name} size={size} />;
 
   // .lnk shortcut -- folder with arrow overlay
   if ((entry.extension || '').toLowerCase() === 'lnk') {
@@ -54,6 +34,8 @@ export function FileIcon({ entry, size }: { entry: FileEntry; size?: number }) {
       </svg>
     );
   }
+
+  if (packImage && packImage !== failedImage) return <img draggable={false} src={packImage} alt="" width={size} height={size} data-icon-pack={iconPack} data-icon-role={packRole} onError={() => setFailedImage(packImage)} style={{ objectFit: 'contain', flexShrink: 0 }} />;
 
   // Monochrome: simple document outline SVG (no color)
   if (iconTheme === 'monochrome') {

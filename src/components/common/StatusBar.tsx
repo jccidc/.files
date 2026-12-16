@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useActiveExplorerState, useExplorerStore } from '../../stores/explorer';
 import { useGitStore } from '../../stores/git';
+import { usePanelsStore } from '../../stores/panels';
 
 function IconList() {
   return (
@@ -20,6 +21,10 @@ function IconGrid() {
 }
 
 export function StatusBar() {
+  const github = usePanelsStore(s => {
+    const panel = s.focusedPanelId ? s.panels[s.focusedPanelId] : undefined;
+    return panel?.tabs.find(t => t.id === panel.activeTabId)?.github;
+  });
   const { currentPath, entries, selectedPaths, viewMode, tabId } = useActiveExplorerState();
   const count = entries.length;
   const selected = selectedPaths.size;
@@ -51,6 +56,9 @@ export function StatusBar() {
     color: active ? 'var(--accent)' : 'var(--t3)',
   });
 
+  if (github?.source === 'github') return <div style={{ height: 24, minHeight: 24, background: 'var(--deepest)', borderTop: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '0 12px', fontSize: 11, color: 'var(--t2)' }}>
+    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>GitHub · {github.repo.full_name} · {github.branch}{github.path ? ` / ${github.path}` : ''}</span><span style={{ flexShrink: 0 }}>Read-only</span>
+  </div>;
   return (
     <div style={{
       height: 24, minHeight: 24, background: 'var(--deepest)',

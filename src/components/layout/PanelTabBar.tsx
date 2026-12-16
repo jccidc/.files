@@ -1,3 +1,5 @@
+import { useLayoutEditor } from '../../stores/layoutEditor';
+import { useWorkbench } from '../../stores/workbench';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { usePanelsStore } from '../../stores/panels';
@@ -187,8 +189,8 @@ function PanelTabItem({ tab, panelId }: { tab: Tab; panelId: string }) {
       onMouseEnter={(e) => { if (!isActive) e.currentTarget.style.background = 'var(--hover)'; }}
       onMouseLeave={(e) => { if (!isActive) e.currentTarget.style.background = 'transparent'; }}
     >
-      {tab.type === 'explorer' ? <IconFolder /> : tab.type === 'terminal' ? <IconTerminal /> : <IconPreview />}
-      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>{tab.title}</span>
+      {tab.type === 'github' ? <span aria-hidden="true" style={{ color: 'var(--accent)' }}>⑂</span> : tab.type === 'explorer' ? <IconFolder /> : tab.type === 'terminal' ? <IconTerminal /> : <IconPreview />}
+      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>{tab.github ? `${tab.github.source === 'local' ? 'Local' : 'GitHub'} / ${tab.github.repo.name}` : tab.title}</span>
       {tab.pinned && <span style={{ color: 'var(--accent)', display: 'flex', flexShrink: 0 }}><IconPin /></span>}
       {menu && (
         <TabContextMenu
@@ -226,6 +228,10 @@ interface Props {
 }
 
 export function PanelTabBar({ panelId }: Props) {
+  const count = useWorkbench(s=>s.shelf.length);
+  const placement = useLayoutEditor(s=>s.draft?.placement);
+  const savedVertical = useWorkbench(s=>s.vertical);
+  const vertical = placement ? placement === 'left' : savedVertical;
   const panel = usePanelsStore((s) => s.panels[panelId]);
   const addTab = usePanelsStore((s) => s.addTab);
   const focusPanel = usePanelsStore((s) => s.focusPanel);
@@ -291,6 +297,7 @@ export function PanelTabBar({ panelId }: Props) {
   return (
     <div
       onClick={() => focusPanel(panelId)}
+      className={vertical?'vertical-tabs':undefined}
       onDrop={handleDrop}
       onDragOver={handleDragOver}
       style={{
@@ -305,6 +312,8 @@ export function PanelTabBar({ panelId }: Props) {
           <PanelTabItem key={tab.id} tab={tab} panelId={panelId} />
         ))}
       </div>
+      <div style={{display:'flex',height:32,flexShrink:0, maxWidth:'100%', overflowX:'auto',scrollbarWidth:'none'}}>
+      <button title="Explorer tools" style={{...smallBtn,width:'auto',padding:'0 7px',color:'var(--accent)',fontSize:12}} onClick={()=>useWorkbench.setState({open:true,page:"Shelf"})}>Tools{count?' '+count:''}</button>
       <button onClick={handleNewExplorer} style={smallBtn} title="New explorer tab"
         onMouseEnter={(e) => { e.currentTarget.style.color = 'var(--t1)'; }}
         onMouseLeave={(e) => { e.currentTarget.style.color = 'var(--t3)'; }}
@@ -329,6 +338,7 @@ export function PanelTabBar({ panelId }: Props) {
       >
         <IconSplitV />
       </button>
+    </div>
     </div>
   );
 }

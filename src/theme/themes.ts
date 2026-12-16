@@ -521,6 +521,15 @@ export const THEMES: Record<string, ThemeTokens> = {
     cyan: '#0E7490',
     rowAlt: 'rgba(0,0,0,0.03)',
   },
+  'terracotta-sage': {
+    id: 'terracotta-sage', name: 'Terracotta Sage',
+    void: '#FAF7F5', deepest: '#F7F4F2', deep: '#F5F1EE', base: '#FFFFFF',
+    surface: '#FAF7F5', raised: '#F1EBE6', hover: '#F5EDE6', active: '#F1E4DA',
+    border: '#E7E1DD', t1: '#292524', t2: '#78716C', t3: '#8A817B',
+    accent: '#C2410C', aglow: 'rgba(194,65,12,0.08)', warm: '#D4A23B',
+    green: '#4D7C5B', red: '#B91C1C', yellow: '#A16207', purple: '#8B668B', cyan: '#478A95',
+    rowAlt: 'rgba(0,0,0,0.015)',
+  },
 };
 
 export const ACCENT_PRESETS = [

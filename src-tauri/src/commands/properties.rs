@@ -226,6 +226,7 @@ pub async fn search_with_filters(
     modified_before: Option<String>,
     max_results: Option<usize>,
 ) -> Result<Vec<crate::models::file_entry::FileEntry>, String> {
+    crate::utils::background::run("search_with_filters", move || {
     use walkdir::WalkDir;
 
     let query_lower = query.to_lowercase();
@@ -333,6 +334,7 @@ pub async fn search_with_filters(
     }
 
     Ok(results)
+    }).await
 }
 
 fn get_win_attributes(path: &Path) -> (bool, bool) {

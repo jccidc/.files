@@ -1,4 +1,4 @@
-use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize, Child};
+use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::sync::{Mutex, OnceLock};
@@ -25,11 +25,24 @@ pub async fn spawn_pty(
     cols: u16,
     cwd: Option<String>,
 ) -> Result<(), String> {
-    crate::utils::background::run("spawn_pty", move || spawn_pty_blocking(app, id, shell, rows, cols, cwd)).await
+    crate::utils::background::run("spawn_pty", move || {
+        let event = format!("pty-output-{id}");
+        spawn_pty_blocking(
+            move |text| {
+                let _ = app.emit(&event, text);
+            },
+            id,
+            shell,
+            rows,
+            cols,
+            cwd,
+        )
+    })
+    .await
 }
 
 fn spawn_pty_blocking(
-    app: tauri::AppHandle,
+    emit: impl Fn(String) + Send + 'static,
     id: String,
     shell: String,
     rows: u16,
@@ -74,7 +87,6 @@ fn spawn_pty_blocking(
     }
 
     // Spawn background thread to read PTY output and emit Tauri events
-    let pty_id = id.clone();
     std::thread::spawn(move || {
         let mut buf = [0u8; 4096];
         loop {
@@ -82,8 +94,7 @@ fn spawn_pty_blocking(
                 Ok(0) => break,
                 Ok(n) => {
                     let text = String::from_utf8_lossy(&buf[..n]).to_string();
-                    let event_name = format!("pty-output-{}", pty_id);
-                    let _ = app.emit(&event_name, text);
+                    emit(text);
                 }
                 Err(_) => break,
             }
@@ -129,7 +140,47 @@ pub fn resize_pty(id: String, rows: u16, cols: u16) -> Result<(), String> {
 pub async fn kill_pty(id: String) -> Result<(), String> {
     crate::utils::background::run("kill_pty", move || {
         let session = sessions().lock().map_err(|e| e.to_string())?.remove(&id);
-        if let Some(mut session) = session { let _ = session.child.kill(); }
+        if let Some(mut session) = session {
+            let _ = session.child.kill();
+        }
         Ok(())
-    }).await
+    })
+    .await
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn restart_live_shell_with_new_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut last = None;
+        for i in 0..3 {
+            let id = format!("workspace-test-{i}");
+            spawn_pty_blocking(
+                |_| {},
+                id.clone(),
+                "cmd.exe".into(),
+                24,
+                90,
+                Some(dir.path().display().to_string()),
+            )
+            .unwrap();
+            let pid = sessions().lock().unwrap()[&id].child.process_id().unwrap();
+            let marker = dir.path().join(format!("session-{i}.txt"));
+            write_pty(id.clone(), format!("echo ready>session-{i}.txt\r\n")).unwrap();
+            for _ in 0..100 {
+                if marker.exists() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+            }
+            kill_pty(id.clone()).await.unwrap();
+            assert!(marker.is_file());
+            assert!(!sessions().lock().unwrap().contains_key(&id));
+            assert_ne!(last, Some(pid));
+            last = Some(pid);
+        }
+    }
 }

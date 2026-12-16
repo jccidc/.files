@@ -96,6 +96,7 @@ export function FlatView({ rootPath, entries: filtered, onEntries, selectedPaths
                   <div
                     key={entry.path}
                     data-filepath={entry.path}
+                    data-drop-folder={entry.is_dir ? entry.path : undefined}
                     onClick={event => onRowClick(entry, startIndex + index, event)}
                     onDoubleClick={() => onDoubleClick(entry)}
                     onContextMenu={(e) => { e.preventDefault(); onContextMenu(e, entry); }}

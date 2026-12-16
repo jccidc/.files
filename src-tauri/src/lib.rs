@@ -1,9 +1,10 @@
 mod commands;
+mod name_index;
 mod models;
 mod utils;
 mod external_drop;
 
-use commands::{archive, clipboard, cloud, context_ops, extras, file_ops, filesystem, fonts, git, properties, registry, search, settings, shell, terminal, watcher};
+use commands::{archive, clipboard, cloud, context_ops, extras, file_ops, filesystem, fonts, git, github, properties, registry, search, settings, shell, terminal, watcher};
 use tauri::{
     menu::{MenuBuilder, MenuItemBuilder},
     tray::TrayIconBuilder,
@@ -88,6 +89,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::appearance::import_folder_icon,
+            commands::appearance::local_icon_pack,
             external_drop::save_virtual_drop,
             external_drop::discard_virtual_drop,
             set_window_effect,
@@ -102,6 +105,7 @@ pub fn run() {
             filesystem::create_folder,
             filesystem::create_file,
             filesystem::batch_folder_sizes,
+            filesystem::folder_summary,
             terminal::spawn_pty,
             terminal::write_pty,
             terminal::resize_pty,
@@ -110,7 +114,14 @@ pub fn run() {
             settings::save_settings,
             watcher::watch_dir,
             watcher::unwatch_dir,
+            commands::catalog::index_status,
+            commands::catalog::reset_index,
+            commands::catalog::scoped_search,
+            commands::extra_preview::paste_data,
+            commands::extra_preview::raw_preview,
+            commands::extra_preview::slides,
             search::fuzzy_find,
+            search::cancel_fuzzy_find,
             shell::delete_to_trash,
             shell::open_in_explorer,
             shell::open_shell_folder,
@@ -129,6 +140,7 @@ pub fn run() {
             clipboard::clipboard_clear,
             file_ops::copy_files_with_progress,
             file_ops::move_files_with_progress,
+            file_ops::pause_file_op,
             file_ops::cancel_file_op,
             file_ops::check_conflicts,
             file_ops::undo_file_op,
@@ -146,6 +158,11 @@ pub fn run() {
             git::git_checkout,
             git::git_clone,
             cloud::github_list_repos,
+            github::github_list_directory,
+            github::github_list_branches,
+            github::github_read_blob,
+            github::github_download_file,
+            github::github_validate_local,
             cloud::detect_cloud_mounts,
             cloud::find_local_repo,
             registry::is_default_folder_handler,

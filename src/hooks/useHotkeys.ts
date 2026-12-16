@@ -9,6 +9,7 @@ interface HotkeyBinding {
   /** Skip this binding (and keep the browser default) while text is highlighted,
       so e.g. Ctrl+C copies the selection instead of files. */
   unlessTextSelected?: boolean;
+  enabled?: () => boolean;
   handler: (e: KeyboardEvent) => void;
 }
 
@@ -27,6 +28,7 @@ export function useHotkeys(bindings: HotkeyBinding[]) {
         const keyMatch = e.key.toLowerCase() === b.key.toLowerCase();
 
         if (ctrlMatch && shiftMatch && altMatch && keyMatch) {
+          if (b.enabled && !b.enabled()) continue;
           if (b.unlessTextSelected) {
             const sel = window.getSelection();
             if (sel && !sel.isCollapsed) return;

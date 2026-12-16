@@ -1,0 +1,177 @@
+{
+  "name": ".files Icons",
+  "id": "files-icons",
+  "version": "1.0.0",
+  "author": "L S",
+  "license": "MIT",
+  "description": "Icon pack for .files, a Windows file explorer.",
+  "themes": [
+    {
+      "id": "material-filled",
+      "name": "Material filled",
+      "color": "fixed",
+      "svgPath": "material-filled/svg/",
+      "pngPath": "material-filled/png/",
+      "pngSize": 256
+    },
+    {
+      "id": "retro-pixel",
+      "name": "Retro pixel",
+      "color": "fixed",
+      "svgPath": "retro-pixel/svg/",
+      "pngPath": "retro-pixel/png/",
+      "pngSize": 256
+    },
+    {
+      "id": "fluent",
+      "name": "Fluent",
+      "color": "fixed",
+      "svgPath": "fluent/svg/",
+      "pngPath": "fluent/png/",
+      "pngSize": 256
+    },
+    {
+      "id": "sticker",
+      "name": "Sticker",
+      "color": "fixed",
+      "svgPath": "sticker/svg/",
+      "pngPath": "sticker/png/",
+      "pngSize": 256
+    }
+  ],
+  "viewBox": "0 0 24 24",
+  "recommendedSizes": [
+    16,
+    20,
+    24,
+    32
+  ],
+  "icons": [
+    {
+      "name": "folder-default",
+      "category": "folder",
+      "file": "folder-default.svg"
+    },
+    {
+      "name": "folder-code",
+      "category": "folder",
+      "file": "folder-code.svg"
+    },
+    {
+      "name": "folder-documents",
+      "category": "folder",
+      "file": "folder-documents.svg"
+    },
+    {
+      "name": "folder-work",
+      "category": "folder",
+      "file": "folder-work.svg"
+    },
+    {
+      "name": "folder-favorites",
+      "category": "folder",
+      "file": "folder-favorites.svg"
+    },
+    {
+      "name": "folder-cloud",
+      "category": "folder",
+      "file": "folder-cloud.svg"
+    },
+    {
+      "name": "folder-pictures",
+      "category": "folder",
+      "file": "folder-pictures.svg"
+    },
+    {
+      "name": "folder-archive",
+      "category": "folder",
+      "file": "folder-archive.svg"
+    },
+    {
+      "name": "repository-ticket",
+      "category": "repository",
+      "file": "repository-ticket.svg"
+    },
+    {
+      "name": "repository-code",
+      "category": "repository",
+      "file": "repository-code.svg"
+    },
+    {
+      "name": "repository-book",
+      "category": "repository",
+      "file": "repository-book.svg"
+    },
+    {
+      "name": "repository-project",
+      "category": "repository",
+      "file": "repository-project.svg"
+    },
+    {
+      "name": "file-generic",
+      "category": "file",
+      "file": "file-generic.svg"
+    },
+    {
+      "name": "file-text",
+      "category": "file",
+      "file": "file-text.svg"
+    },
+    {
+      "name": "file-markdown",
+      "category": "file",
+      "file": "file-markdown.svg"
+    },
+    {
+      "name": "file-code",
+      "category": "file",
+      "file": "file-code.svg"
+    },
+    {
+      "name": "file-json",
+      "category": "file",
+      "file": "file-json.svg"
+    },
+    {
+      "name": "file-pdf",
+      "category": "file",
+      "file": "file-pdf.svg"
+    },
+    {
+      "name": "file-word",
+      "category": "file",
+      "file": "file-word.svg"
+    },
+    {
+      "name": "file-spreadsheet",
+      "category": "file",
+      "file": "file-spreadsheet.svg"
+    },
+    {
+      "name": "file-image",
+      "category": "file",
+      "file": "file-image.svg"
+    },
+    {
+      "name": "file-audio",
+      "category": "file",
+      "file": "file-audio.svg"
+    },
+    {
+      "name": "file-video",
+      "category": "file",
+      "file": "file-video.svg"
+    },
+    {
+      "name": "file-zip",
+      "category": "file",
+      "file": "file-zip.svg"
+    },
+    {
+      "name": "file-email",
+      "category": "file",
+      "file": "file-email.svg"
+    }
+  ],
+  "overviewNumbering": "overview-32px.png columns 1-25 follow the order of 'icons'"
+}

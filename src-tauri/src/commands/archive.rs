@@ -83,7 +83,7 @@ pub async fn extract_archive(app: tauri::AppHandle, path: String, dest: Option<S
         .collect::<Result<Vec<_>, _>>()?;
     let destination = dest_dir.to_string_lossy().into_owned();
     let resolution = conflict_resolution.unwrap_or_else(|| "ask".into());
-    let conflicts = super::file_ops::check_conflicts(sources.clone(), destination.clone())?;
+    let conflicts = super::file_ops::check_conflicts(sources.clone(), destination.clone()).await?;
     if resolution == "ask" && !conflicts.is_empty() {
         return Err(format!("EXTRACT_CONFLICT:{}", serde_json::to_string(&conflicts).map_err(|e| e.to_string())?));
     }
@@ -338,7 +338,8 @@ fn compress_tar_gz(paths: &[String], dest: &str) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn list_archive(path: String) -> Result<Vec<String>, String> {
+pub async fn list_archive(path: String) -> Result<Vec<String>, String> {
+    crate::utils::background::run("list_archive",move||{
     let archive_path = Path::new(&path);
     if !archive_path.exists() {
         return Err(format!("Archive not found: {}", path));
@@ -348,17 +349,18 @@ pub fn list_archive(path: String) -> Result<Vec<String>, String> {
 
     match format {
         ArchiveFormat::Zip => list_zip(archive_path),
-        ArchiveFormat::SevenZ => Ok(vec!["(7z listing not yet supported)".to_string()]),
+        ArchiveFormat::SevenZ => Ok(sevenz_rust::Archive::open(archive_path).map_err(|e| e.to_string())?.files.into_iter().take(10001).map(|e|e.name).collect()),
         ArchiveFormat::Tar => list_tar(archive_path),
         ArchiveFormat::TarGz => list_tar_gz(archive_path),
         ArchiveFormat::TarBz2 => list_tar_bz2(archive_path),
     }
+    }).await
 }
 
 fn list_zip(path: &Path) -> Result<Vec<String>, String> {
     let file = fs::File::open(path).map_err(|e| e.to_string())?;
     let archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
-    Ok((0..archive.len())
+    Ok((0..archive.len().min(10001))
         .filter_map(|i| {
             archive
                 .name_for_index(i)
@@ -390,7 +392,7 @@ fn list_tar_bz2(path: &Path) -> Result<Vec<String>, String> {
 fn collect_tar_entries<R: Read>(archive: &mut tar::Archive<R>) -> Result<Vec<String>, String> {
     let entries = archive.entries().map_err(|e| e.to_string())?;
     let mut names = Vec::new();
-    for entry in entries {
+    for entry in entries.take(10001) {
         let entry = entry.map_err(|e| e.to_string())?;
         let path = entry.path().map_err(|e| e.to_string())?;
         names.push(path.to_string_lossy().to_string());

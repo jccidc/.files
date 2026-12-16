@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { AppSettings } from '../types';
+import { loadLocalPack } from '../theme/iconPacks';
 import { loadSettings, saveSettings } from '../api/settings';
 
 let saveQueue = Promise.resolve();
@@ -29,6 +30,10 @@ const DEFAULT_SETTINGS: AppSettings = {
   border_radius: 16,
   density: 'comfortable',
   icon_theme: 'colorful',
+  icon_pack: 'material-filled',
+  folder_style: 'classic',
+  folder_color: '',
+  folder_icons: {},
   accent_secondary: '#0b69c1',
   gradient_accent: true,
   selection_glow: true,
@@ -96,7 +101,7 @@ export const useSettingsStore = create<SettingsState>()(
 
       load: async () => {
         try {
-          const raw = await loadSettings();
+          const [raw] = await Promise.all([loadSettings(), loadLocalPack()]);
           // Merge with defaults so new fields get populated
           const settings = { ...DEFAULT_SETTINGS, ...raw };
           set({ settings, loaded: true });

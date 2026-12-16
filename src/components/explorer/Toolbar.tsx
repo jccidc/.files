@@ -1,9 +1,12 @@
+import { useLayoutEditor } from '../../stores/layoutEditor';
+import { useWorkbench } from '../../stores/workbench';
 import { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { useExplorerStore, type ViewMode } from '../../stores/explorer';
 import { applyToSubtree } from '../../stores/folderViews';
 import { usePreviewStore } from '../../stores/preview';
+import { useAppearanceStore } from '../../stores/appearance';
 import { TAG_TYPES, type TagId, type DirListing } from '../../types';
 
 export type GroupBy = 'none' | 'type' | 'date' | 'size' | 'letter';
@@ -427,7 +430,9 @@ export function Toolbar({ tabId, onRename, onDelete, sortField, sortAsc, onSort,
   const [sortOpen, setSortOpen] = useState(false);
   const [groupOpen, setGroupOpen] = useState(false);
   const [tagFilterOpen, setTagFilterOpen] = useState(false);
+  const hideFilter=useWorkbench(s=>s.hidden.includes('Filter'));
   const [filterOpen, setFilterOpen] = useState(false);
+  useEffect(()=>{if(hideFilter&&filterOpen){setFilterOpen(false);onFilterChange('')}},[hideFilter,filterOpen]);
   const [overflowOpen, setOverflowOpen] = useState(false);
   const [sortAlignRight, setSortAlignRight] = useState(false);
   const [groupAlignRight, setGroupAlignRight] = useState(false);
@@ -679,9 +684,10 @@ export function Toolbar({ tabId, onRename, onDelete, sortField, sortAsc, onSort,
 
   // Responsive collapse: hide lower-priority clusters below width thresholds
   // (bucketed in the ResizeObserver: <760 = 1, <560 = 2, <420 = 3).
-  const collapseView = collapseBucket >= 1;
-  const collapseExtras = collapseBucket >= 2;
-  const collapseActions = collapseBucket >= 3;
+  const editing = useLayoutEditor(s=>!!s.draft);
+  const collapseView = !editing && collapseBucket >= 1;
+  const collapseExtras = !editing && collapseBucket >= 2;
+  const collapseActions = !editing && collapseBucket >= 3;
 
   // Build breadcrumb segments
   const SPECIAL_PATH_LABELS: Record<string, string> = { 'this-pc': 'This PC', 'recycle-bin': 'Recycle Bin' };
@@ -698,7 +704,7 @@ export function Toolbar({ tabId, onRename, onDelete, sortField, sortAsc, onSort,
       flexShrink: 0,
     }}>
       {/* Top row: nav + actions + view + sort + group + filter */}
-      <div ref={rowRef} style={{
+      <div data-layout-toolbar ref={rowRef} style={{
         height: 36,
         display: 'flex',
         flexDirection: 'row',
@@ -713,7 +719,7 @@ export function Toolbar({ tabId, onRename, onDelete, sortField, sortAsc, onSort,
           onClick={goBack}
           onMouseEnter={handleBtnHover}
           onMouseLeave={(e) => handleBtnLeave(e)}
-          title="Back (Alt+Left)"
+          data-tool="Back" title="Back (Alt+Left)"
         >
           <IconBack />
         </button>
@@ -723,7 +729,7 @@ export function Toolbar({ tabId, onRename, onDelete, sortField, sortAsc, onSort,
           onClick={goForward}
           onMouseEnter={handleBtnHover}
           onMouseLeave={(e) => handleBtnLeave(e)}
-          title="Forward (Alt+Right)"
+          data-tool="Forward" title="Forward (Alt+Right)"
         >
           <IconForward />
         </button>
@@ -732,7 +738,7 @@ export function Toolbar({ tabId, onRename, onDelete, sortField, sortAsc, onSort,
           onClick={goUp}
           onMouseEnter={handleBtnHover}
           onMouseLeave={(e) => handleBtnLeave(e)}
-          title="Up (Alt+Up)"
+          data-tool="Up" title="Up (Alt+Up)"
         >
           <IconUp />
         </button>
@@ -741,7 +747,7 @@ export function Toolbar({ tabId, onRename, onDelete, sortField, sortAsc, onSort,
           onClick={goHome}
           onMouseEnter={handleBtnHover}
           onMouseLeave={(e) => handleBtnLeave(e)}
-          title="Home (Alt+Home)"
+          data-tool="Home" title="Home (Alt+Home)"
         >
           <IconHome />
         </button>
@@ -750,12 +756,12 @@ export function Toolbar({ tabId, onRename, onDelete, sortField, sortAsc, onSort,
           onClick={refreshTab}
           onMouseEnter={handleBtnHover}
           onMouseLeave={(e) => handleBtnLeave(e)}
-          title="Refresh"
+          data-tool="Refresh" title="Refresh"
         >
           <IconRefresh />
         </button>
 
-        <div style={dividerStyle} />
+        <div data-tool-divider style={dividerStyle} />
 
         {/* File Actions */}
         {!collapseActions && (<>
@@ -765,7 +771,7 @@ export function Toolbar({ tabId, onRename, onDelete, sortField, sortAsc, onSort,
           onClick={() => copyPaths([...selectedPaths])}
           onMouseEnter={handleBtnHover}
           onMouseLeave={(e) => handleBtnLeave(e)}
-          title="Copy (Ctrl+C)"
+          data-tool="Copy" title="Copy (Ctrl+C)"
         >
           <IconCopy />
         </button>
@@ -775,7 +781,7 @@ export function Toolbar({ tabId, onRename, onDelete, sortField, sortAsc, onSort,
           onClick={() => cutPaths([...selectedPaths])}
           onMouseEnter={handleBtnHover}
           onMouseLeave={(e) => handleBtnLeave(e)}
-          title="Cut (Ctrl+X)"
+          data-tool="Cut" title="Cut (Ctrl+X)"
         >
           <IconCut />
         </button>
@@ -785,7 +791,7 @@ export function Toolbar({ tabId, onRename, onDelete, sortField, sortAsc, onSort,
           onClick={paste}
           onMouseEnter={handleBtnHover}
           onMouseLeave={(e) => handleBtnLeave(e)}
-          title="Paste (Ctrl+V)"
+          data-tool="Paste" title="Paste (Ctrl+V)"
         >
           <IconPaste />
         </button>
@@ -795,7 +801,7 @@ export function Toolbar({ tabId, onRename, onDelete, sortField, sortAsc, onSort,
           onClick={onRename}
           onMouseEnter={handleBtnHover}
           onMouseLeave={(e) => handleBtnLeave(e)}
-          title="Rename (F2)"
+          data-tool="Rename" title="Rename (F2)"
         >
           <IconRename />
         </button>
@@ -805,12 +811,12 @@ export function Toolbar({ tabId, onRename, onDelete, sortField, sortAsc, onSort,
           onClick={onDelete}
           onMouseEnter={handleBtnHover}
           onMouseLeave={(e) => handleBtnLeave(e)}
-          title="Delete (Del)"
+          data-tool="Delete" title="Delete (Del)"
         >
           <IconDelete />
         </button>
 
-        <div style={dividerStyle} />
+        <div data-tool-divider style={dividerStyle} />
         </>)}
 
         {/* View toggles */}
@@ -820,7 +826,7 @@ export function Toolbar({ tabId, onRename, onDelete, sortField, sortAsc, onSort,
           onClick={() => setViewMode('list')}
           onMouseEnter={handleBtnHover}
           onMouseLeave={(e) => handleBtnLeave(e, viewMode === 'list')}
-          title="List view"
+          data-tool="List" title="List view"
         >
           <IconList />
         </button>
@@ -829,7 +835,7 @@ export function Toolbar({ tabId, onRename, onDelete, sortField, sortAsc, onSort,
           onClick={() => setViewMode('grid')}
           onMouseEnter={handleBtnHover}
           onMouseLeave={(e) => handleBtnLeave(e, viewMode === 'grid')}
-          title="Grid view"
+          data-tool="Grid" title="Grid view"
         >
           <IconGrid />
         </button>
@@ -838,7 +844,7 @@ export function Toolbar({ tabId, onRename, onDelete, sortField, sortAsc, onSort,
           onClick={() => setViewMode('columns')}
           onMouseEnter={handleBtnHover}
           onMouseLeave={(e) => handleBtnLeave(e, viewMode === 'columns')}
-          title="Columns view"
+          data-tool="Columns" title="Columns view"
         >
           <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.2"><rect x="1" y="1" width="3" height="12" rx="0.5" /><rect x="5.5" y="1" width="3" height="12" rx="0.5" /><rect x="10" y="1" width="3" height="12" rx="0.5" /></svg>
         </button>
@@ -847,7 +853,7 @@ export function Toolbar({ tabId, onRename, onDelete, sortField, sortAsc, onSort,
           onClick={() => setViewMode('gallery')}
           onMouseEnter={handleBtnHover}
           onMouseLeave={(e) => handleBtnLeave(e, viewMode === 'gallery')}
-          title="Gallery view"
+          data-tool="Gallery" title="Gallery view"
         >
           <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.2"><rect x="1" y="1" width="12" height="8" rx="1" /><rect x="2" y="11" width="2" height="2" rx="0.5" /><rect x="5" y="11" width="2" height="2" rx="0.5" /><rect x="8" y="11" width="2" height="2" rx="0.5" /><rect x="11" y="11" width="2" height="2" rx="0.5" /></svg>
         </button>
@@ -856,7 +862,7 @@ export function Toolbar({ tabId, onRename, onDelete, sortField, sortAsc, onSort,
           onClick={() => setViewMode('tiles')}
           onMouseEnter={handleBtnHover}
           onMouseLeave={(e) => handleBtnLeave(e, viewMode === 'tiles')}
-          title="Tiles view"
+          data-tool="Tiles" title="Tiles view"
         >
           <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.2"><rect x="1" y="1" width="5" height="5" rx="0.5" /><rect x="8" y="1" width="5" height="5" rx="0.5" /><rect x="1" y="8" width="5" height="5" rx="0.5" /><rect x="8" y="8" width="5" height="5" rx="0.5" /></svg>
         </button>
@@ -865,7 +871,7 @@ export function Toolbar({ tabId, onRename, onDelete, sortField, sortAsc, onSort,
           onClick={() => setViewMode('flat')}
           onMouseEnter={handleBtnHover}
           onMouseLeave={(e) => handleBtnLeave(e, viewMode === 'flat')}
-          title="Flat view (all files recursive)"
+          data-tool="Flat" title="Flat view (all files recursive)"
         >
           <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.2"><line x1="1" y1="3" x2="13" y2="3" /><line x1="1" y1="6" x2="13" y2="6" /><line x1="1" y1="9" x2="13" y2="9" /><line x1="1" y1="12" x2="13" y2="12" /></svg>
         </button>
@@ -874,12 +880,12 @@ export function Toolbar({ tabId, onRename, onDelete, sortField, sortAsc, onSort,
           onClick={() => setViewMode('treemap')}
           onMouseEnter={handleBtnHover}
           onMouseLeave={(e) => handleBtnLeave(e, viewMode === 'treemap')}
-          title="Treemap view (disk space visualization)"
+          data-tool="Treemap" title="Treemap view (disk space visualization)"
         >
           <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.2"><rect x="1" y="1" width="7" height="8" rx="0.5" /><rect x="9" y="1" width="4" height="4" rx="0.5" /><rect x="9" y="6" width="4" height="3" rx="0.5" /><rect x="1" y="10" width="4" height="3" rx="0.5" /><rect x="6" y="10" width="3" height="3" rx="0.5" /><rect x="10" y="10" width="3" height="3" rx="0.5" /></svg>
         </button>
 
-        <div style={dividerStyle} />
+        <div data-tool-divider style={dividerStyle} />
         </>)}
 
         {!collapseExtras && (<>
@@ -888,15 +894,15 @@ export function Toolbar({ tabId, onRename, onDelete, sortField, sortAsc, onSort,
           onClick={togglePreview}
           onMouseEnter={handleBtnHover}
           onMouseLeave={(e) => handleBtnLeave(e, previewVisible)}
-          title="Preview panel (Ctrl+Shift+P)"
+          data-tool="Preview" title="Preview panel (Ctrl+Shift+P)"
         >
           <IconPreview />
         </button>
 
-        <div style={dividerStyle} />
+        <div data-tool-divider style={dividerStyle} />
 
         {/* Sort dropdown */}
-        <div ref={sortRef} style={{ position: 'relative' }}>
+        <div data-tool="Sort" ref={sortRef} style={{ position: 'relative' }}>
           <button
             style={{ ...btnBase, width: 'auto', padding: '0 6px', gap: 4, fontSize: 11, fontFamily: "'JetBrains Mono', monospace" }}
             onClick={() => {
@@ -964,7 +970,7 @@ export function Toolbar({ tabId, onRename, onDelete, sortField, sortAsc, onSort,
         </div>
 
         {/* Group By dropdown */}
-        <div ref={groupRef} style={{ position: 'relative' }}>
+        <div data-tool="Group" ref={groupRef} style={{ position: 'relative' }}>
           <button
             style={{ ...btnBase, width: 'auto', padding: '0 6px', gap: 4, fontSize: 11, fontFamily: "'JetBrains Mono', monospace" }}
             onClick={() => {
@@ -1007,7 +1013,7 @@ export function Toolbar({ tabId, onRename, onDelete, sortField, sortAsc, onSort,
         </div>
 
         {/* Tag filter dropdown */}
-        <div ref={tagFilterRef} style={{ position: 'relative' }}>
+        <div data-tool="Tags" ref={tagFilterRef} style={{ position: 'relative' }}>
           <button
             style={tagFilter !== 'all' ? { ...btnBase, color: 'var(--accent)' } : btnBase}
             onClick={() => {
@@ -1072,7 +1078,7 @@ export function Toolbar({ tabId, onRename, onDelete, sortField, sortAsc, onSort,
           )}
         </div>
 
-        <div style={dividerStyle} />
+        <div data-tool-divider style={dividerStyle} />
         </>)}
 
         {/* Filter */}
@@ -1084,13 +1090,13 @@ export function Toolbar({ tabId, onRename, onDelete, sortField, sortAsc, onSort,
           }}
           onMouseEnter={handleBtnHover}
           onMouseLeave={(e) => handleBtnLeave(e, filterOpen)}
-          title="Filter"
+          data-tool="Filter" title="Filter"
         >
           <IconFilter />
         </button>
         {filterOpen && (
           <input
-            ref={filterInputRef}
+            data-tool="Filter" ref={filterInputRef}
             value={filterText}
             onChange={(e) => onFilterChange(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Escape') { setFilterOpen(false); onFilterChange(''); } }}
@@ -1107,8 +1113,9 @@ export function Toolbar({ tabId, onRename, onDelete, sortField, sortAsc, onSort,
         )}
 
         {/* Overflow ("...") menu for collapsed clusters */}
+        <button style={btnBase} data-tool="Appearance" title="Folder appearance and background" aria-label="Folder appearance and background" onClick={() => useAppearanceStore.getState().show()}>◈</button>
         {collapseView && (
-          <div ref={overflowRef} style={{ position: 'relative', marginLeft: 'auto' }}>
+          <div data-tool-overflow ref={overflowRef} style={{ position: 'relative', marginLeft: 'auto' }}>
             <button
               style={overflowOpen ? btnActive : btnBase}
               onClick={() => setOverflowOpen(!overflowOpen)}

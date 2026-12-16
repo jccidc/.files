@@ -1,0 +1,176 @@
+.vertical-tabs {
+  flex-direction: column;
+  width: 166px;
+  flex-shrink: 0;
+  height: 100% !important;
+  border-right: 1px solid var(--border);
+}
+.vertical-tabs > div:first-child {
+  flex-direction: column;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+}
+.vertical-tabs [data-tab-id] {
+  height: 32px !important;
+  max-width: none !important;
+  flex: none;
+}
+.work-back {
+  position: fixed;
+  inset: 0;
+  background: #05081066;
+  z-index: 3000;
+  display: grid;
+  place-items: center;
+}
+.file-tools {
+  color: var(--t1);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  font-size: 13px;
+  box-shadow: 0 16px 48px #0003;
+}
+.file-tools header,
+.work-row,
+.finder-scope > div {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+.work-dialog {
+  width: min(640px, 94vw);
+  display: flex;
+  flex-direction: column;
+  max-height: 88vh;
+  overflow: hidden;
+}
+.work-dialog header {
+  font-size: 16px;
+  padding: 14px 18px 8px;
+}
+.work-dialog nav {
+  padding: 0 16px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.work-body {
+  padding: 14px 18px 22px;
+  overflow: auto;
+  min-height: 180px;
+}
+.file-tools small,
+.finder-scope small {
+  display: block;
+  color: var(--t2);
+  font-size: 12px;
+  margin: 5px 0;
+}
+.work-row {
+  border-bottom: 1px solid var(--border);
+  padding: 4px 0;
+}
+.work-row > span:first-child {
+  margin-right: auto;
+  overflow-wrap: anywhere;
+}
+.work-row[draggable='true'] {
+  cursor: grab;
+}
+.file-tools p {
+  margin: 6px 0 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  color: var(--t2);
+}
+.file-tools [role='alert'] {
+  color: var(--red, #ce4242);
+  margin: 8px 16px;
+  overflow-wrap: anywhere;
+}
+.file-tools :is(button, select, input:not([type='checkbox'])),
+.finder-scope :is(button, select),
+.gallery-nav :is(button, select) {
+  border: 1px solid var(--border);
+  color: var(--t1);
+  background: var(--raised);
+  padding: 5px 9px;
+  margin: 2px;
+  border-radius: 6px;
+  font: inherit;
+  max-width: 100%;
+}
+.file-tools button,
+.finder-scope button,
+.gallery-nav button {
+  cursor: pointer;
+}
+.file-tools button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+.file-tools button:not(:disabled):hover,
+.finder-scope button:hover,
+.gallery-nav button:hover {
+  border-color: var(--accent);
+}
+.file-tools nav button[aria-pressed='true'],
+.finder-scope [aria-pressed='true'],
+.gallery-nav button[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--active);
+  border-color: var(--accent);
+}
+.finder-scope,
+.gallery-nav {
+  font-size: 12px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--t2);
+}
+.finder-scope > div {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 2px;
+}
+.transfer-list {
+  position: fixed;
+  right: 14px;
+  bottom: 45px;
+  width: min(320px, 92vw);
+  max-height: 50vh;
+  overflow: auto;
+  z-index: 2500;
+  padding: 10px 14px;
+}
+.transfer-list section {
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+.transfer-list small {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.transfer-list progress {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.file-tools input[type='checkbox'],
+.finder-scope input {
+  accent-color: var(--accent);
+  vertical-align: middle;
+}
+.work-row label {
+  cursor: pointer;
+}
+.work-body section {
+  margin: 10px 0;
+  max-height: 38vh;
+  overflow: auto;
+}
+.work-dialog button:focus-visible,
+.finder-scope button:focus-visible {
+  outline-offset: 1px;
+}

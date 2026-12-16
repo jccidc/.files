@@ -3,6 +3,7 @@ import { invoke, convertFileSrc } from '@tauri-apps/api/core';
 import { appConfigDir } from '@tauri-apps/api/path';
 import { useSettingsStore } from '../stores/settings';
 import { applyTheme, resolveTheme } from '../theme/themes';
+import { backgroundImageCss } from '../utils/backgroundImage';
 
 export function useTheme() {
   const theme = useSettingsStore((s) => s.settings.theme);
@@ -201,7 +202,7 @@ export function useTheme() {
       grid: `linear-gradient(rgba(255,255,255,0.3) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.3) 1px, transparent 1px)`,
       noise: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='n'%3E%3CfeTurbulence baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.15'/%3E%3C/svg%3E")`,
       gradient: `linear-gradient(135deg, var(--accent) 0%, transparent 60%)`,
-      custom: bgCustomUrl ? `url("${bgCustomUrl}")` : 'none',
+      custom: backgroundImageCss(bgCustomUrl || ''),
     };
     r.style.setProperty('--bg-pattern', patterns[bgPattern] || 'none');
 
@@ -213,6 +214,8 @@ export function useTheme() {
       custom: 'cover',
     };
     r.style.setProperty('--bg-pattern-size', sizes[bgPattern] || 'auto');
+    r.style.setProperty('--bg-pattern-position', bgPattern === 'custom' ? 'center' : '0 0');
+    r.style.setProperty('--bg-pattern-repeat', bgPattern === 'custom' ? 'no-repeat' : 'repeat');
   }, [bgPattern, bgCustomUrl, bgOpacity]);
 
   // Custom CSS injection

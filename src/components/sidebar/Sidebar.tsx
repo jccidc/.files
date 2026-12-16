@@ -1,3 +1,4 @@
+import { useLayoutEditor } from '../../stores/layoutEditor';
 import { useEffect, useState, useRef, useCallback } from 'react';
 import { useLayoutStore } from '../../stores/layout';
 import { useExplorerStore, useActiveExplorerState } from '../../stores/explorer';
@@ -6,6 +7,8 @@ import { getDrives, getKnownFolderPaths, readDir } from '../../api/filesystem';
 import { useSettingsStore } from '../../stores/settings';
 import { useGitStore } from '../../stores/git';
 import { FileIcon } from '../common/FileIcon';
+import { FolderIcon as StyledFolderIcon } from '../common/FolderIcon';
+import { folderAppearanceKey } from '../../utils/folderAppearance';
 import { GitPanel } from './GitPanel';
 import { CloudSources } from './CloudSources';
 import { SidebarContextMenu } from './SidebarContextMenu';
@@ -105,6 +108,8 @@ export function FolderTreeItem({ path, label, icon, depth, onNavigate, onContext
   const [expanded, setExpanded] = useState(false);
   const [children, setChildren] = useState<FileEntry[] | null>(null);
   const showHidden = useSettingsStore((s) => s.settings.show_hidden);
+  const customIcon = useSettingsStore(s => s.settings.folder_icons?.[folderAppearanceKey(path)]);
+  const iconPack = useSettingsStore(s => s.settings.icon_pack);
 
   const toggle = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -146,7 +151,7 @@ export function FolderTreeItem({ path, label, icon, depth, onNavigate, onContext
         >
           <IconChevron expanded={expanded} />
         </span>
-        {icon}
+        {customIcon || (iconPack && !/^[a-z]:[\\/]?$/i.test(path)) ? <StyledFolderIcon path={path} name={label} size={14} /> : icon}
         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span>
       </div>
       {expanded && children && children.map((child) => (
@@ -227,6 +232,7 @@ export function Sidebar() {
   const pinnedPaths = useSettingsStore((s) => s.settings.pinned_paths) || [];
   const updateSettings = useSettingsStore((s) => s.update);
   const ALL_SECTIONS = ['home', 'folders', 'this-pc', 'recents', 'quick-access', 'sources', 'cloud', 'git'];
+  const editingLayout = useLayoutEditor(s=>s.draft);
   const savedOrder = useSettingsStore((s) => s.settings.sidebar_section_order) || [];
   const hiddenSections = useSettingsStore(s => s.settings.hidden_sidebar_sections) || [];
   // Merge: keep saved order, prepend any new sections that aren't in the saved list
@@ -508,7 +514,10 @@ export function Sidebar() {
     ),
     folders: () => {
       const hiddenFolders: string[] = (useSettingsStore.getState().settings as any).hidden_sidebar_folders || [];
-      const FolderIcon = ({ label }: { label: string }) => {
+      const FolderIcon = ({ label, path }: { label: string; path: string }) => {
+        const custom = useSettingsStore(s => s.settings.folder_icons?.[folderAppearanceKey(path)]);
+        const pack = useSettingsStore(s => s.settings.icon_pack);
+        if (custom || (pack && label !== 'Recycle Bin')) return <StyledFolderIcon path={path} name={label} size={14} />;
         const s = { width: 14, height: 14, flexShrink: 0 as const };
         switch (label) {
           case 'Desktop': return <svg {...s} viewBox="0 0 16 16" fill="none" stroke="var(--cyan)" strokeWidth="1.3"><rect x="1" y="2" width="14" height="9" rx="1.5" /><line x1="5" y1="14" x2="11" y2="14" /><line x1="8" y1="11" x2="8" y2="14" /></svg>;
@@ -539,7 +548,7 @@ export function Sidebar() {
               onContextMenu={(e) => e.preventDefault()}
               onMouseDown={(e) => { if (e.button === 2) { e.preventDefault(); e.stopPropagation(); handleSidebarContextMenu(e, qa.path); } }}
             >
-              <FolderIcon label={qa.label} />
+              <FolderIcon label={qa.label} path={qa.path} />
               <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{qa.label}</span>
             </div>
           ))}
@@ -714,9 +723,7 @@ export function Sidebar() {
                     overflow: 'hidden',
                   }}
                 >
-                  <svg width="14" height="14" viewBox="0 0 16 16" fill="var(--accent)" stroke="none" style={{ flexShrink: 0 }}>
-                    <path d="M1.5 3a1 1 0 011-1H6l1.5 1.5H13.5a1 1 0 011 1V13a1 1 0 01-1 1h-12a1 1 0 01-1-1V3z" />
-                  </svg>
+                  <StyledFolderIcon path={p} name={getLabelFromPath(p)} size={14} />
                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {getLabelFromPath(p)}
                   </span>
@@ -772,7 +779,9 @@ export function Sidebar() {
       }}
     >
       <div style={{ flex: 1, overflowY: 'auto', paddingBottom: 8 }}>
-        {sectionOrder.filter(id => !hiddenSections.includes(id)).map((id) => sections[id]?.())}
+        {editingLayout ? editingLayout.sidebar.filter(id => !editingLayout.hiddenSidebar.includes(id)).map(id =>
+          <div key={id} data-layout-section={id}><div inert>{sections[id]?.()}</div></div>
+        ) : sectionOrder.filter(id => !hiddenSections.includes(id)).map((id) => sections[id]?.())}
       </div>
 
       {/* Resize handle */}

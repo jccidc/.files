@@ -43,6 +43,16 @@ pub struct AppSettings {
     pub density: String,
     #[serde(default = "default_icon_theme")]
     pub icon_theme: String,
+    #[serde(default = "default_icon_pack")]
+    pub icon_pack: String,
+    #[serde(default = "default_folder_style")]
+    pub folder_style: String,
+    #[serde(default)]
+    pub folder_color: String,
+    #[serde(default = "default_json_object")]
+    pub folder_icons: serde_json::Value,
+    #[serde(default = "default_json_object")]
+    pub github_repo_paths: serde_json::Value,
     // Radical theming
     #[serde(default = "default_accent_secondary")]
     pub accent_secondary: String,
@@ -158,6 +168,8 @@ fn default_animation_speed() -> f32 { 1.0 }
 fn default_border_radius() -> u8 { 8 }
 fn default_density() -> String { "comfortable".to_string() }
 fn default_icon_theme() -> String { "minimal".to_string() }
+fn default_icon_pack() -> String { "material-filled".to_string() }
+fn default_folder_style() -> String { "classic".to_string() }
 fn default_accent_secondary() -> String { "#A78BFA".to_string() }
 fn default_bg_pattern() -> String { "none".to_string() }
 fn default_bg_opacity() -> f32 { 0.05 }
@@ -188,6 +200,11 @@ impl Default for AppSettings {
             border_radius: default_border_radius(),
             density: default_density(),
             icon_theme: default_icon_theme(),
+            icon_pack: default_icon_pack(),
+            folder_style: default_folder_style(),
+            folder_color: String::new(),
+            folder_icons: default_json_object(),
+            github_repo_paths: default_json_object(),
             accent_secondary: default_accent_secondary(),
             gradient_accent: false,
             selection_glow: false,

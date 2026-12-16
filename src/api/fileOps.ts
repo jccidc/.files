@@ -1,3 +1,4 @@
+import {enqueue} from '../stores/transfers';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 
@@ -41,7 +42,7 @@ export async function copyFilesWithProgress(
   dest: string,
   conflictResolution: string,
 ): Promise<FileOpResult> {
-  return invoke('copy_files_with_progress', { opId, sources, dest, conflictResolution });
+  return enqueue(opId, 'Copy · '+sources.length+' selected',dest,()=>invoke<FileOpResult>('copy_files_with_progress', { opId, sources, dest, conflictResolution }));
 }
 
 export async function moveFilesWithProgress(
@@ -50,7 +51,7 @@ export async function moveFilesWithProgress(
   dest: string,
   conflictResolution: string,
 ): Promise<FileOpResult> {
-  return invoke('move_files_with_progress', { opId, sources, dest, conflictResolution });
+  return enqueue(opId, 'Move · '+sources.length+' selected',dest,()=>invoke<FileOpResult>('move_files_with_progress', { opId, sources, dest, conflictResolution }));
 }
 
 export async function cancelFileOp(opId: string): Promise<void> {

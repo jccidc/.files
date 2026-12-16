@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { matchesFileName } from '../src/utils/fileFilter';
+import { createFileNameMatcher, matchesFileName } from '../src/utils/fileFilter';
 import { MillerColumns } from '../src/components/explorer/MillerColumns';
 import { CodePreview } from '../src/components/preview/CodePreview';
 import { useSettingsStore } from '../src/stores/settings';
@@ -21,6 +21,24 @@ function entry(path: string, directory = false): FileEntry {
 beforeEach(() => { vi.clearAllMocks(); });
 
 describe('filename filters', () => {
+  it('handles repeated wildcard near-misses without regex backtracking', () => {
+    const match = createFileNameMatcher('*a'.repeat(64) + '*z');
+    expect(match('a'.repeat(250))).toBe(false);
+    expect(match('a'.repeat(250) + 'z')).toBe(true);
+    expect(matchesFileName('abc', 'abc*abc')).toBe(false);
+    expect(matchesFileName('abcabc', 'abc*abc')).toBe(true);
+    expect(matchesFileName('anything', '*****')).toBe(true);
+  });
+  it('preserves literal and anchored wildcard behavior over short patterns', () => {
+    const values = ['', 'a', 'b', 'ab', 'aa', 'ba', 'aba', 'abb', '[a]', 'a.b', 'A?B'];
+    const patterns = ['*', 'a', 'a*', '*a', '*a*', 'a*b', '*a*b*', 'a**a', '[a]*', 'a.*', '*?b', '*a*a*b'];
+    for (const pattern of patterns) {
+      const escaped = pattern.split('*').map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*');
+      const original = new RegExp(`^${escaped}$`, 'i');
+      const matcher = createFileNameMatcher(pattern);
+      for (const value of values) expect(matcher(value)).toBe(pattern.includes('*') ? original.test(value) : value.toLowerCase().includes(pattern.toLowerCase()));
+    }
+  });
   it('handles wildcards without interpreting regex syntax', () => {
     expect(matchesFileName('report[1].txt', '*[1].txt')).toBe(true);
     expect(matchesFileName('report1.txt', '*[1].txt')).toBe(false);
@@ -34,6 +52,20 @@ describe('Columns view', () => {
   const folder = entry('C:\\root\\nested', true);
   const file = entry('C:\\root\\nested\\alpha.txt');
   const props = () => ({ initialPath: 'C:\\root', activeEntries: [folder], selectedPaths: new Set<string>(), filterText: '', refreshToken: 0, renamingPath: null as string | null, onRenameDone: vi.fn(), onNavigate: vi.fn().mockResolvedValue(undefined), onOpenFile: vi.fn(), onSelect: vi.fn(), onContextMenu: vi.fn() });
+
+  it('refreshes retained ancestor columns after a folder move', async () => {
+    const moved = entry('C:\\root\\moved-folder', true);
+    let rootEntries = [folder, moved];
+    mocks.readDir.mockImplementation(async (path: string) => ({ path, entries: path === 'C:\\root' ? rootEntries : [file] }));
+    const callbacks = props();
+    const view = render(<MillerColumns {...callbacks} activeEntries={rootEntries} />);
+    await screen.findByText('moved-folder');
+    view.rerender(<MillerColumns {...callbacks} initialPath={folder.path} activeEntries={[file]} />);
+    await screen.findByText('alpha.txt');
+    rootEntries = [folder];
+    view.rerender(<MillerColumns {...callbacks} initialPath={folder.path} activeEntries={[file]} refreshToken={1} />);
+    await waitFor(() => expect(screen.queryByText('moved-folder')).toBeNull());
+  });
 
   it('adds a directory column, never adds one for a leaf, and fills remaining width', async () => {
     mocks.readDir.mockImplementation(async (path: string) => ({ path, entries: path === 'C:\\root' ? [folder] : [file] }));

@@ -1,4 +1,7 @@
 pub mod archive;
+pub mod extra_preview;
+pub mod catalog;
+pub mod appearance;
 pub mod clipboard;
 pub mod context_ops;
 pub mod cloud;
@@ -7,6 +10,7 @@ pub mod file_ops;
 pub mod filesystem;
 pub mod fonts;
 pub mod git;
+pub mod github;
 pub mod properties;
 pub mod search;
 pub mod settings;

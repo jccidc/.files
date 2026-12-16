@@ -1,6 +1,7 @@
 import type { FileEntry } from '../../types';
 import { lazy, Suspense } from 'react';
 import { getFileType } from '../../utils/fileType';
+import { ExtraPreview } from './ExtraPreview';
 import { CodePreview } from './CodePreview';
 import { ImagePreview } from './ImagePreview';
 import { SvgPreview } from './SvgPreview';
@@ -32,6 +33,12 @@ export function PreviewRenderer({ entry }: Props) {
 
 function PreviewContent({ entry, version }: Props & { version: string }) {
   const fileType = getFileType(entry);
+  if(!entry.is_dir){
+    const kind=/\.(pptx|ppsx|pptm)$/i.test(entry.name)?'slides':
+      /\.(zip|tar|tgz|tar\.gz|tar\.bz2|7z)$/i.test(entry.name)?'list_archive':
+      /\.(arw|cr2|cr3|dng|nef|raf|orf|rw2|pef|srw)$/i.test(entry.name)?'raw_preview':'';
+    if(kind)return <ExtraPreview key={version} path={entry.path} kind={kind}/>;
+  }
 
   switch (fileType.kind) {
     case 'code':

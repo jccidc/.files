@@ -1,3 +1,4 @@
+import { Windowed } from './Windowed';
 import type { FileEntry } from '../../types';
 import { FileIcon } from '../common/FileIcon';
 import { InlineRename } from './InlineRename';
@@ -123,11 +124,10 @@ function GridCard({
 export function FileGrid({ entries, selectedPaths, onRowClick, onDoubleClick, onContextMenu, onPointerDragStart, onMiddleClick, renamingPath, onRenameDone }: FileGridProps) {
   const iconScale = (useSettingsStore((st) => st.settings.icon_scale) || 100) / 100;
   return (
-    <div style={{
-      display: 'flex', flexWrap: 'wrap', gap: 4, padding: '8px 12px',
-      alignContent: 'flex-start', flex: 1, overflowY: 'auto',
-    }}>
-      {entries.map((entry, i) => (
+    <Windowed entries={entries} width={Math.round(100*iconScale)} height={Math.round(48*iconScale)+68} gap={4} style={{margin:8,overflowX:'hidden'}}
+      focus={renamingPath || selectedPaths.values().next().value}
+      empty={<div style={{padding:24,color:'var(--t3)'}}>Empty directory</div>}>
+      {(entry, i) => (
         <GridCard
           key={entry.path}
           entry={entry}
@@ -142,10 +142,7 @@ export function FileGrid({ entries, selectedPaths, onRowClick, onDoubleClick, on
           onRenameDone={onRenameDone}
           scale={iconScale}
         />
-      ))}
-      {entries.length === 0 && (
-        <div style={{ padding: 24, color: 'var(--t3)', textAlign: 'center', width: '100%' }}>Empty directory</div>
       )}
-    </div>
+    </Windowed>
   );
 }

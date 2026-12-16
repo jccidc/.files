@@ -76,6 +76,7 @@ interface LayoutState {
   sidebarWidth: number;
   previewVisible: boolean;
   presets: LayoutPreset[];
+  activeWorkspace: string | null;
 
   // Sidebar
   toggleSidebar: () => void;
@@ -106,6 +107,7 @@ export const useLayoutStore = create<LayoutState>()(
       sidebarWidth: 220,
       previewVisible: false,
       presets: [],
+      activeWorkspace: null,
 
       toggleSidebar: () => set((s) => ({ sidebarVisible: !s.sidebarVisible })),
       togglePreview: () => set((s) => ({ previewVisible: !s.previewVisible })),
@@ -139,6 +141,7 @@ export const useLayoutStore = create<LayoutState>()(
 
       savePreset: (name, panels) =>
         set((s) => ({
+          activeWorkspace: name,
           presets: [...s.presets, {
             name,
             tree: JSON.parse(JSON.stringify(s.tree)),
@@ -149,12 +152,13 @@ export const useLayoutStore = create<LayoutState>()(
       loadPreset: (index) => {
         const preset = get().presets[index];
         if (!preset) return null;
-        set({ tree: JSON.parse(JSON.stringify(preset.tree)) });
+        set({ tree: JSON.parse(JSON.stringify(preset.tree)), activeWorkspace: preset.name });
         return preset;
       },
 
       deletePreset: (index) =>
         set((s) => ({
+          activeWorkspace: s.presets[index]?.name === s.activeWorkspace ? null : s.activeWorkspace,
           presets: s.presets.filter((_, i) => i !== index),
         })),
 
@@ -168,6 +172,7 @@ export const useLayoutStore = create<LayoutState>()(
         sidebarVisible: state.sidebarVisible,
         sidebarWidth: state.sidebarWidth,
         presets: state.presets,
+        activeWorkspace: state.activeWorkspace,
       }),
     },
   ),

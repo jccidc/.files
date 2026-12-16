@@ -1,7 +1,9 @@
+import { addShelf } from '../../stores/workbench';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { FileEntry, TagId } from '../../types';
 import { TAG_TYPES } from '../../types';
+import { useAppearanceStore } from '../../stores/appearance';
 
 interface ContextMenuProps {
   x: number;
@@ -82,6 +84,7 @@ export function ContextMenu({ x, y, entry, onClose, onOpen, onRename, onDelete, 
     // Open actions
     if (entry.is_dir) {
       items.push({ label: 'Open', action: () => { onOpen(entry); onClose(); } });
+      items.push({ label: 'Change icon…', action: () => { onClose(); useAppearanceStore.getState().customize(entry.path, entry.name); } });
       items.push({ label: 'Open in Terminal', action: () => { onNewTerminal(entry.path); onClose(); } });
     } else {
       items.push({ label: 'Open', action: () => { onOpen(entry); onClose(); } });
@@ -95,12 +98,14 @@ export function ContextMenu({ x, y, entry, onClose, onOpen, onRename, onDelete, 
     }
     items.push({ label: '', action: () => {}, separator: true });
 
+    const selection = selectedPaths?.includes(entry.path) ? selectedPaths : [entry.path];
+    items.push({label:'Add to Shelf', action:()=>{addShelf(selection);onClose();}});
     // Cut / Copy / Paste
     if (onCut) {
-      items.push({ label: 'Cut', shortcut: 'Ctrl+X', action: () => { onCut([entry.path]); onClose(); } });
+      items.push({ label: 'Cut', shortcut: 'Ctrl+X', action: () => { onCut(selection); onClose(); } });
     }
     if (onCopy) {
-      items.push({ label: 'Copy', shortcut: 'Ctrl+C', action: () => { onCopy([entry.path]); onClose(); } });
+      items.push({ label: 'Copy', shortcut: 'Ctrl+C', action: () => { onCopy(selection); onClose(); } });
     }
     if (onPaste) {
       items.push({ label: 'Paste', shortcut: 'Ctrl+V', disabled: !canPaste, action: () => { if (canPaste) { onPaste(); onClose(); } } });

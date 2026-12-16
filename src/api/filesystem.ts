@@ -2,8 +2,11 @@ import { invoke } from '@tauri-apps/api/core';
 import { singleFlight } from '../utils/singleFlight';
 import type { DirListing, DirStats, DriveInfo, FileEntry } from '../types';
 
-export async function readDir(path: string, showHidden: boolean): Promise<DirListing> {
-  return invoke('read_dir', { path, showHidden });
+export const nameOrder = new Intl.Collator(undefined, {numeric:true, sensitivity:'base'});
+export async function readDir(path: string, showHidden: boolean, raw = false): Promise<DirListing> {
+  const listing = await invoke<DirListing>('read_dir', { path, showHidden });
+  if (!raw) listing.entries.sort((a,b) => Number(b.is_dir)-Number(a.is_dir) || nameOrder.compare(a.name,b.name));
+  return listing;
 }
 
 export async function statFile(path: string): Promise<FileEntry> {
@@ -42,4 +45,8 @@ export async function createFile(parent: string, name: string): Promise<string> 
 
 export async function batchFolderSizes(paths: string[]): Promise<[string, number][]> {
   return invoke('batch_folder_sizes', { paths });
+}
+
+export function folderSummary(path:string,withSize:boolean){
+  return invoke<[number|null,number|null]>('folder_summary',{path,withSize});
 }

@@ -1,5 +1,6 @@
+import { beginLocalDrag, registerLocalDropZone } from '../../utils/localDrag';
 import { useEffect, useState, useRef, useCallback, useMemo } from 'react';
-import { matchesFileName } from '../../utils/fileFilter';
+import { createFileNameMatcher } from '../../utils/fileFilter';
 import { resolveExternalDropTarget } from '../../utils/dropTarget';
 import { createPortal } from 'react-dom';
 import { convertFileSrc } from '@tauri-apps/api/core';
@@ -9,7 +10,7 @@ import { useSettingsStore } from '../../stores/settings';
 import { usePanelsStore } from '../../stores/panels';
 import { watchDir, unwatchDir, onFsChange } from '../../api/watcher';
 import { deleteToTrash, renameFile, resolveShortcut, openFile, fileTypeNames } from '../../api/shell';
-import { readDir } from '../../api/filesystem';
+import { readDir, nameOrder } from '../../api/filesystem';
 import { ContextMenu } from './ContextMenu';
 import { InlineRename } from './InlineRename';
 import { resolveFolderView, saveFolderView } from '../../stores/folderViews';
@@ -381,7 +382,7 @@ function sortEntries(entries: FileEntry[], field: SortField, asc: boolean): File
     let cmp = 0;
     switch (field) {
       case 'name':
-        cmp = a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+        cmp = nameOrder.compare(a.name,b.name);
         break;
       case 'size':
         cmp = a.size - b.size;
@@ -543,163 +544,7 @@ function ColResizeHandle({ onResize }: { onResize: (delta: number) => void }) {
 // it). Module-level so the guard also collapses triggers landing in DIFFERENT
 // mounted panels — a per-instance ref lets each panel paste once.
 let lastPasteAt = 0;
-
-// ---- Shared drag state (module-level, works across all ExplorerTab instances) ----
-// Using pointer events instead of HTML5 drag-drop because WebView2 intercepts
-// native drag events and prevents cross-pane drops within the app.
-
-interface DragState {
-  paths: string[];
-  sourceDir: string;
-  startX: number;
-  startY: number;
-  active: boolean; // true once mouse has moved past threshold
-}
-
-let _drag: DragState | null = null;
-let _dragGhost: HTMLDivElement | null = null;
-const DRAG_THRESHOLD = 5;
-
-// Global listeners (attached once)
-let _listenersAttached = false;
-// Registry: each ExplorerTab registers its root element + currentPath + refresh callback
-const _dropZones = new Map<string, { el: HTMLDivElement; getPath: () => string; refresh: () => void }>();
-
-function _ensureGlobalListeners() {
-  if (_listenersAttached) return;
-  _listenersAttached = true;
-
-  document.addEventListener('pointermove', (e) => {
-    if (!_drag) return;
-    const dx = e.clientX - _drag.startX;
-    const dy = e.clientY - _drag.startY;
-    if (!_drag.active && Math.abs(dx) + Math.abs(dy) < DRAG_THRESHOLD) return;
-    if (!_drag.active) {
-      // Suppress text selection and clear any existing selection
-      document.body.style.userSelect = 'none';
-      window.getSelection()?.removeAllRanges();
-    }
-    _drag.active = true;
-
-    // Show/move ghost
-    if (!_dragGhost) {
-      _dragGhost = document.createElement('div');
-      _dragGhost.style.cssText = 'position:fixed;z-index:9999;pointer-events:none;padding:4px 10px;background:var(--surface);border:1px solid var(--accent);border-radius:4px;font-size:12px;color:var(--t1);box-shadow:0 4px 12px rgba(0,0,0,0.4);white-space:nowrap;';
-      const count = _drag.paths.length;
-      _dragGhost.textContent = count === 1
-        ? _drag.paths[0].replace(/.*[\\/]/, '')
-        : `${count} items`;
-      document.body.appendChild(_dragGhost);
-    }
-    _dragGhost.style.left = `${e.clientX + 12}px`;
-    _dragGhost.style.top = `${e.clientY + 12}px`;
-
-    // Highlight drop targets
-    for (const [, zone] of _dropZones) {
-      const rect = zone.el.getBoundingClientRect();
-      const over = e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom;
-      zone.el.style.outline = over ? '2px solid var(--accent)' : '';
-      zone.el.style.outlineOffset = over ? '-2px' : '';
-    }
-
-    // Detect cursor near window edge → switch to native OS drag
-    const EDGE = 8;
-    const nearEdge = e.clientX <= EDGE || e.clientY <= EDGE ||
-      e.clientX >= window.innerWidth - EDGE || e.clientY >= window.innerHeight - EDGE;
-    if (nearEdge && _drag.active && !(_drag as any)._nativeDragStarted) {
-      ((_drag as any)._nativeDragStarted) = true;
-      const paths = [..._drag.paths];
-      // Clean up internal drag UI
-      if (_dragGhost) { _dragGhost.remove(); _dragGhost = null; }
-      for (const [, zone] of _dropZones) {
-        zone.el.style.outline = '';
-        zone.el.style.outlineOffset = '';
-      }
-      document.body.style.userSelect = '';
-      _drag = null;
-      // Trigger native OS drag
-      import('./../../api/dragdrop').then(({ startNativeDrag }) => {
-        startNativeDrag(paths).catch((err: unknown) => console.error('[.files] Native drag failed:', err));
-      });
-    }
-  });
-
-  document.addEventListener('pointerup', async (e) => {
-    document.body.style.userSelect = '';
-    if (!_drag || !_drag.active) {
-      _drag = null;
-      return;
-    }
-
-    const paths = _drag.paths;
-    const sourceDir = _drag.sourceDir;
-    _drag = null;
-
-    // Clean up ghost
-    if (_dragGhost) {
-      _dragGhost.remove();
-      _dragGhost = null;
-    }
-
-    // Clear all outlines
-    for (const [, zone] of _dropZones) {
-      zone.el.style.outline = '';
-      zone.el.style.outlineOffset = '';
-    }
-
-    // Find which drop zone we're over
-    let destDir: string | null = null;
-
-    // Check if we're over a folder row (drop INTO that folder)
-    const target = document.elementFromPoint(e.clientX, e.clientY);
-    const folderRow = target?.closest?.('[data-drop-folder]') as HTMLElement | null;
-    if (folderRow) {
-      destDir = folderRow.getAttribute('data-drop-folder');
-      // Find which zone this folder is in
-      for (const [, zone] of _dropZones) {
-        if (zone.el.contains(folderRow)) {
-          break;
-        }
-      }
-    }
-
-    // Otherwise check drop zones (pane backgrounds)
-    if (!destDir) {
-      for (const [, zone] of _dropZones) {
-        const rect = zone.el.getBoundingClientRect();
-        if (e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom) {
-          destDir = zone.getPath();
-          break;
-        }
-      }
-    }
-
-    if (!destDir) return;
-
-    // Filter: don't move into the same parent directory
-    const normDest = destDir.replace(/\\/g, '/').replace(/\/$/, '');
-    const validPaths = paths.filter((p) => {
-      const parent = p.replace(/\\/g, '/').replace(/\/[^/]+$/, '');
-      return parent.replace(/\/$/, '') !== normDest;
-    });
-    if (validPaths.length === 0) return;
-
-    const { moveFiles, copyFiles } = await import('./../../api/shell');
-    if (e.ctrlKey) {
-      await copyFiles(validPaths, destDir).catch((err) => window.dispatchEvent(new CustomEvent('dotfiles:op-error', { detail: `Copy failed: ${String(err)}` })));
-    } else {
-      await moveFiles(validPaths, destDir).catch((err) => window.dispatchEvent(new CustomEvent('dotfiles:op-error', { detail: `Move failed: ${String(err)}` })));
-    }
-
-    // Refresh both source and destination zones
-    for (const [, zone] of _dropZones) {
-      const zPath = zone.getPath().replace(/\\/g, '/').replace(/\/$/, '');
-      if (zPath === normDest || zPath === sourceDir.replace(/\\/g, '/').replace(/\/$/, '')) {
-        zone.refresh();
-      }
-    }
-  });
-}
+const EMPTY_ENTRIES: FileEntry[] = [];
 
 // ---- Main Component ----
 
@@ -709,13 +554,13 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
 
   // Initialize tab state
   useEffect(() => {
-    store.getState().initTab(tabId, tab.path);
+    store.getState().initTab(tabId, tab.path, tab.workspaceView);
   }, [tabId]);
 
-  // Mark as active when this tab is visible (focused)
+  const isFocused = usePanelsStore(s=>!panelId || panelId===s.focusedPanelId);
   useEffect(() => {
-    store.getState().setActiveTab(tabId);
-  }, [tabId]);
+    if(isFocused) store.getState().setActiveTab(tabId);
+  }, [tabId,isFocused]);
 
   // Per-tab state selectors
   const tabState = store((s) => s.tabStates[tabId]);
@@ -725,7 +570,7 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
   const loading = tabState?.loading ?? false;
   const error = tabState?.error ?? null;
   const viewMode = tabState?.viewMode ?? 'list';
-  const entries = viewMode === 'flat' ? flatEntries : (tabState?.entries ?? []);
+  const entries = viewMode === 'flat' ? flatEntries : (tabState?.entries ?? EMPTY_ENTRIES);
   const ownsCommands = () => {
     if (!panelId) return store.getState().activeTabId === tabId;
     const panels = usePanelsStore.getState();
@@ -788,7 +633,7 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
   const [peekChildren, setPeekChildren] = useState<Record<string, FileEntry[]>>({});
   // dropHighlight removed -- pointer-event drag system handles visuals globally
   const [filterText, setFilterText] = useState('');
-  const [folderSizes, setFolderSizes] = useState<Record<string, number>>({});
+  const [folderSizes, setFolderSizes] = useState<Record<string, [number|null, number|null]>>({});
   const [groupBy, setGroupBy] = useState<GroupBy>('none');
   // Friendly Explorer-style type names (ext -> "Adobe Acrobat Document") for group headers
   const [typeNames, setTypeNames] = useState<Record<string, string>>({});
@@ -918,6 +763,7 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
 
   const sortedEntriesRaw = useMemo(() => sortEntries(entries, sortField, sortAsc), [entries, sortField, sortAsc]);
   const tagsMap = fileTags || {};
+  const matchesName = useMemo(() => createFileNameMatcher(filterText), [filterText]);
   const sortedEntries = useMemo(() => sortedEntriesRaw.filter((e) => {
     // Tag filter
     if (tagFilter !== 'all') {
@@ -929,10 +775,10 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
     }
     // Text filter
     if (filterText) {
-      return matchesFileName(e.name, filterText);
+      return matchesName(e.name);
     }
     return true;
-  }), [sortedEntriesRaw, tagFilter, filterText, fileTags]);
+  }), [sortedEntriesRaw, tagFilter, filterText, fileTags, matchesName]);
 
   // Group-by logic
   function getGroupKey(entry: FileEntry): string {
@@ -979,6 +825,7 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
   type FlatItem = { entry: FileEntry; depth: number; isPeek: boolean; peekParent?: string; groupHeader?: string; sortedIndex?: number };
   const flatList: FlatItem[] = useMemo(() => {
     const list: FlatItem[] = [];
+    if (viewMode !== 'list') return list;
     // When grouping, bucket entries by group key first (keeping the current sort
     // order within each group) so a group can never appear twice. Groups are
     // ordered by their first entry in the current sort.
@@ -1023,7 +870,7 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
       }
     }
     return list;
-  }, [sortedEntries, groupBy, peekPaths, peekChildren, typeNames]);
+  }, [sortedEntries, groupBy, peekPaths, peekChildren, typeNames, viewMode]);
 
   const headerRef = useRef<HTMLDivElement>(null);
 
@@ -1050,38 +897,43 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
 
   // Navigate on mount
   useEffect(() => {
-    if (tab.path && tab.path !== currentPath) {
+    const initial = store.getState().getTab(tabId);
+    if (tab.path && tab.path !== initial.currentPath) {
       navigate(tab.path);
-    } else if (!entries.length && !loading && !error) {
-      navigate(currentPath);
+    } else if (!initial.entries.length && !initial.loading && !initial.error) {
+      void store.getState().navigate(tabId, initial.currentPath, true);
     }
   }, []);
 
-  // Calculate folder sizes in background
+  // Only visible folders need statistics. Discard obsolete results on navigation.
+  const withSize = visibleCols.includes('size');
+  const visibleFolders = viewMode === 'list'
+    ? flatList.slice(virt.startIndex,virt.endIndex).filter(item=>item.entry.is_dir).map(item=>item.entry.path) : [];
+  const folderKey = JSON.stringify(visibleFolders);
   useEffect(() => {
-    if (currentPath === 'this-pc' || currentPath === 'recycle-bin') return;
-    const folders = entries.filter((e) => e.is_dir).map((e) => e.path);
-    if (folders.length === 0) return;
-    setFolderSizes({}); // Clear on directory change
-    import('../../api/filesystem').then(({ batchFolderSizes }) => {
-      batchFolderSizes(folders).then((results: [string, number][]) => {
-        const map: Record<string, number> = {};
-        for (const [path, size] of results) {
-          map[path] = size;
-        }
-        setFolderSizes(map);
-      }).catch(() => {});
-    });
-  }, [currentPath, entries.length]);
+    setFolderSizes({});
+    if (!visibleFolders.length) return;
+    let stopped=false;
+    const timer=setTimeout(async()=>{
+      const { folderSummary }=await import('../../api/filesystem');
+      for(const path of visibleFolders) {
+        if(stopped) break;
+        const result=await folderSummary(path,withSize).catch(()=>null);
+        if(!stopped && result) setFolderSizes(prev=>({...prev,[path]:result}));
+      }
+    },450);
+    return ()=>{stopped=true;clearTimeout(timer)};
+  },[folderKey, tabState?.entries, withSize]);
 
   // Update tab title
   useEffect(() => {
+    if (!tabState) return;
     const segments = currentPath.replace(/\\/g, '/').split('/').filter(Boolean);
     const folderName = segments[segments.length - 1] || currentPath;
     if (panelId) {
       panelUpdateTab(panelId, tab.id, { title: folderName, path: currentPath });
     }
-  }, [currentPath]);
+  }, [currentPath, !!tabState]);
 
   // External drop handler (files dragged from Explorer/other apps INTO .files)
   useEffect(() => {
@@ -1187,7 +1039,7 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
       const entry = entries.find((e) => e.path === path);
       if (entry) followSelection(entry);
     } else if (selectedPaths.size === 0) followSelection(null);
-  }, [selectedPaths, entries, followSelection, panelId, tabId]);
+  }, [selectedPaths, entries, followSelection, panelId, tabId, isFocused]);
 
   // Keyboard shortcuts: Delete, F2, Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+Shift+N, Shift+Delete
   useEffect(() => {
@@ -1535,12 +1387,15 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
   // Register this tab as a drop zone
   const rootRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    _ensureGlobalListeners();
     const el = rootRef.current;
     if (!el) return;
-    _dropZones.set(tabId, { el, getPath: () => currentPath, refresh });
-    return () => { _dropZones.delete(tabId); };
-  }, [tabId, currentPath, refresh]);
+    return registerLocalDropZone(tabId, {
+      element: el, getPath: () => store.getState().getTab(tabId).currentPath,
+      navigate: path => store.getState().navigate(tabId,path,true),
+      getSelection: () => store.getState().getTab(tabId).selectedPaths,
+      refresh: () => { void refresh(); setFsVersion(version => version + 1); },
+    });
+  }, [tabId, refresh]);
 
   const handleFileDragStart = (e: React.PointerEvent, entry: FileEntry) => {
     // Only start drag on primary button (left click)
@@ -1550,7 +1405,7 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
     const paths = selectedPaths.has(entry.path) && selectedPaths.size > 1
       ? [...selectedPaths]
       : [entry.path];
-    _drag = { paths, sourceDir: currentPath, startX: e.clientX, startY: e.clientY, active: false };
+    beginLocalDrag(e, paths);
   };
 
   const handlePeekToggle = async (entry: FileEntry) => {
@@ -1656,6 +1511,7 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
     try {
       const { clipboardReadFiles } = await import('../../api/clipboard');
       const [clipFiles, clipIsCut] = await clipboardReadFiles();
+      fromSys=true;
       if (clipFiles.length > 0) {
         files = clipFiles;
         isCut = clipIsCut;
@@ -1663,10 +1519,17 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
       }
     } catch {}
 
+    if(!files.length && fromSys){
+      try{
+        const {invoke}=await import('@tauri-apps/api/core');
+        const path=await invoke<string|null>('paste_data',{dest:currentPath});
+        if(path){await refresh();if(store.getState().getTab(tabId).currentPath===currentPath)setSelected(new Set([path]));return}
+      }catch(error){setOpError(String(error));return}
+    }
     // Fall back to internal clipboard
     if (files.length === 0) {
       const state = store.getState();
-      if (state.clipboardPaths.length > 0) {
+      if (!fromSys && state.clipboardPaths.length > 0) {
         files = [...state.clipboardPaths];
         isCut = state.clipboardMode === 'cut';
       }
@@ -1714,10 +1577,13 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
       // Clear the clipboard after a cut-paste (like Explorer) — the sources no
       // longer exist, so a repeat paste would only throw bogus conflict dialogs
       if (isCut && !result.cancelled && result.skipped.length === 0) {
-        store.getState().copyPaths([]);
+        const same = (list:string[]) => list.length === files.length && list.every((v,i)=>v===files[i]);
+        const live = store.getState();
+        if (live.clipboardMode==='cut' && same(live.clipboardPaths)) live.copyPaths([]);
         if (fromSys) {
-          const { clipboardClear } = await import('../../api/clipboard');
-          clipboardClear().catch(() => {});
+          const { clipboardReadFiles, clipboardClear } = await import('../../api/clipboard');
+          const clip = await clipboardReadFiles().catch(()=>null);
+          if (clip?.[1] && same(clip[0])) void clipboardClear().catch(() => {});
         }
       }
     } catch (e) {
@@ -1772,7 +1638,7 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
     <FileRow
       key={item.entry.path}
       domId={rowDomId(item.entry.path)}
-      entry={item.entry}
+      entry={item.entry.is_dir && folderSizes[item.entry.path] ? {...item.entry,children_count:folderSizes[item.entry.path][0]} : item.entry}
       selected={selectedPaths.has(item.entry.path)}
       even={i % 2 === 0}
       renaming={renamingPath === item.entry.path}
@@ -1781,7 +1647,7 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
       colWidths={colWidths}
       columns={activeColumns}
       gitStatus={gitStatusMap.get(item.entry.name)}
-      folderSize={item.entry.is_dir ? folderSizes[item.entry.path] : undefined}
+      folderSize={item.entry.is_dir ? folderSizes[item.entry.path]?.[1] ?? undefined : undefined}
       onClick={(e) => handleRowClick(item.entry, item.sortedIndex ?? i, e)}
       onDoubleClick={() => handleDoubleClick(item.entry)}
       onContextMenu={(e) => { e.stopPropagation(); openCtxMenu(e, item.entry); }}
@@ -2042,6 +1908,7 @@ export function ExplorerTab({ tab, panelId }: { tab: Tab; panelId?: string }) {
         <MillerColumns
           initialPath={currentPath}
           activeEntries={sortedEntries}
+          unfilteredEntries={sortedEntriesRaw}
           selectedPaths={selectedPaths}
           filterText={filterText}
           refreshToken={fsVersion}

@@ -59,6 +59,18 @@ extern "system" {
     ) -> i32;
 }
 
+// Check drive type before opening a root. A disconnected network share must
+// not delay the first machine-wide search.
+#[cfg(windows)]
+pub(crate) fn fixed_drive_roots() -> Vec<std::path::PathBuf> {
+    (b'A'..=b'Z').filter_map(|letter|{
+        let path = format!("{}:\\",letter as char);
+        let wide=to_wide(&path);
+        // GetDriveTypeW reads only this NUL-terminated buffer during the call.
+        (unsafe{GetDriveTypeW(wide.as_ptr())} == 3).then(||path.into())
+    }).collect()
+}
+
 #[cfg(windows)]
 fn to_wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()

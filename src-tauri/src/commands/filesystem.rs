@@ -1,5 +1,4 @@
 use crate::models::file_entry::{DirListing, DirStats, FileEntry};
-use crate::utils::natural_sort::natural_cmp;
 use crate::utils::path_utils;
 use chrono::{DateTime, Local};
 use std::path::Path;
@@ -8,12 +7,14 @@ use walkdir::WalkDir;
 /// Build a FileEntry from a path by reading its metadata.
 fn build_file_entry(path: &Path) -> Result<FileEntry, String> {
     let metadata = path.metadata().map_err(|e| e.to_string())?;
-    let symlink_meta = path.symlink_metadata().ok();
-    let is_symlink = symlink_meta
-        .as_ref()
-        .map(|m| m.file_type().is_symlink())
-        .unwrap_or(false);
+    from_metadata(path, metadata, path.is_symlink())
+}
 
+fn from_metadata(path:&Path, metadata:std::fs::Metadata, is_symlink:bool)->Result<FileEntry,String>{
+    #[cfg(windows)]
+    let is_hidden={use std::os::windows::fs::MetadataExt; metadata.file_attributes() & 2 != 0};
+    #[cfg(not(windows))]
+    let is_hidden=path_utils::is_hidden(path);
     let name = path
         .file_name()
         .unwrap_or_default()
@@ -52,17 +53,12 @@ fn build_file_entry(path: &Path) -> Result<FileEntry, String> {
         .unwrap_or_default();
 
     let is_dir = metadata.is_dir();
-    let children_count = if is_dir {
-        std::fs::read_dir(path).ok().map(|rd| rd.count() as u32)
-    } else {
-        None
-    };
-
+    let children_count = None;
     Ok(FileEntry {
         name,
         path: path.to_string_lossy().to_string(),
         is_dir,
-        is_hidden: path_utils::is_hidden(path),
+        is_hidden,
         is_symlink,
         size: metadata.len(),
         modified,
@@ -90,28 +86,14 @@ pub(crate) fn read_dir_blocking(path: String, show_hidden: bool) -> Result<DirLi
 
     let mut entries: Vec<FileEntry> = Vec::new();
 
-    for entry in WalkDir::new(&path).min_depth(1).max_depth(1) {
-        let Ok(entry) = entry else { continue }; // skip inaccessible entries
-        let entry_path = entry.path();
-
-        match build_file_entry(entry_path) {
-            Ok(file_entry) => {
-                if !show_hidden && file_entry.is_hidden {
-                    continue;
-                }
-                entries.push(file_entry);
-            }
-            Err(_) => continue, // skip entries we can't read
-        }
+    for item in std::fs::read_dir(dir_path).map_err(|e| e.to_string())?.flatten() {
+        let Ok(meta)=item.metadata() else {continue};
+        let symlink=meta.file_type().is_symlink();
+        let Ok(entry)=(if symlink {build_file_entry(&item.path())} else {from_metadata(&item.path(),meta,false)}) else {continue};
+        if show_hidden || !entry.is_hidden { entries.push(entry); }
     }
 
-    // Sort: directories first, then natural sort by name (case-insensitive)
-    entries.sort_by(|a, b| {
-        b.is_dir
-            .cmp(&a.is_dir)
-            .then_with(|| natural_cmp(&a.name.to_lowercase(), &b.name.to_lowercase()))
-    });
-
+    super::catalog::note_folder(dir_path);
     let total_count = entries.len();
     Ok(DirListing {
         path,
@@ -314,18 +296,34 @@ pub fn create_file(parent: String, name: String) -> Result<String, String> {
     Ok(target.to_string_lossy().to_string())
 }
 
-/// Calculate sizes for multiple folders in batch.
-/// Returns a map of path -> total size in bytes.
-/// Skips folders that take too long (>2s per folder) or are inaccessible.
+/// Only requested for visible folders. Omit incomplete estimates.
 #[tauri::command]
-pub async fn batch_folder_sizes(paths: Vec<String>) -> Result<Vec<(String, u64)>, String> {
-    crate::utils::background::run("batch_folder_sizes", move || batch_folder_sizes_blocking(paths)).await
+pub async fn folder_summary(path: String, with_size: bool) -> Result<(Option<usize>, Option<u64>), String> {
+    crate::utils::background::run("folder_summary", move || {
+        let started = std::time::Instant::now();
+        let mut count = 0;
+        for item in std::fs::read_dir(&path).map_err(|e| e.to_string())? {
+            if item.is_err() || count >= 10_000 || started.elapsed().as_millis() > 150 {
+                return Ok((None, None));
+            }
+            count += 1;
+        }
+        let size = if with_size {
+            measure_folders(vec![path], true)?.first().map(|(_, size)| *size)
+        } else { None };
+        Ok((Some(count), size))
+    }).await
 }
 
-pub(crate) fn batch_folder_sizes_blocking(paths: Vec<String>) -> Result<Vec<(String, u64)>, String> {
+#[tauri::command]
+pub async fn batch_folder_sizes(paths: Vec<String>) -> Result<Vec<(String, u64)>, String> {
+    crate::utils::background::run("batch_folder_sizes", move || measure_folders(paths, false)).await
+}
+
+fn measure_folders(paths: Vec<String>, interactive: bool) -> Result<Vec<(String, u64)>, String> {
     let mut results = Vec::new();
 
-    for path in &paths {
+    'folders: for path in &paths {
         let dir_path = std::path::Path::new(path);
         if !dir_path.is_dir() {
             results.push((path.clone(), 0));
@@ -337,15 +335,12 @@ pub(crate) fn batch_folder_sizes_blocking(paths: Vec<String>) -> Result<Vec<(Str
         let start = std::time::Instant::now();
 
         for entry in WalkDir::new(path).min_depth(1).into_iter().filter_map(|e| e.ok()) {
-            // Timeout: skip if taking too long (2 seconds per folder)
-            if start.elapsed().as_secs() > 2 {
-                break;
-            }
             count += 1;
-            // Safety cap: don't walk more than 50K entries per folder
-            if count > 50_000 {
-                break;
+            if interactive && (count > 10_000 || start.elapsed().as_millis() > 350) {
+                continue 'folders;
             }
+            // Treemap explicitly requests an estimate and accepts partial sizes.
+            if count > 50_000 || start.elapsed().as_secs() > 2 { break; }
             if let Ok(meta) = entry.metadata() {
                 if !meta.is_dir() {
                     total_size += meta.len();
@@ -412,4 +407,21 @@ pub(crate) fn get_known_folder_paths_blocking() -> Result<Vec<(String, String)>,
     }
 
     Ok(results)
+}
+
+#[cfg(test)]
+mod listing_tests {
+    use super::*;
+    #[tokio::test(flavor="current_thread")]
+    async fn listing_defers_sizes_and_counts() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("nested");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("test"), b"1234").unwrap();
+        let rows = read_dir_blocking(root.path().display().to_string(),true).unwrap();
+        assert!(rows.entries[0].children_count.is_none());
+        let path=dir.display().to_string();
+        assert_eq!(folder_summary(path.clone(),false).await.unwrap(),(Some(1),None));
+        assert_eq!(folder_summary(path,true).await.unwrap(),(Some(1),Some(4)));
+    }
 }

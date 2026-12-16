@@ -1,5 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useAppearanceStore } from '../../stores/appearance';
 
 interface SidebarContextMenuProps {
   x: number;
@@ -30,6 +31,24 @@ interface MenuItem {
 
 export function SidebarContextMenu({ x, y, path, isDir, onClose, onOpen, onOpenInTerminal, onCopyPath, onRename, onDelete, onPinToggle, isPinned, onProperties, onNewFolder, onNewTerminal, onCompress }: SidebarContextMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
+  const [position, setPosition] = useState({ left: x, top: y });
+
+  useLayoutEffect(() => {
+    const place = () => {
+      if (!ref.current) return;
+      const { width, height } = ref.current.getBoundingClientRect();
+      const clamp = (value: number, extent: number, viewport: number) => Math.max(8, Math.min(value, viewport - extent - 8));
+      setPosition({
+        left: clamp(x, width, window.innerWidth),
+        top: clamp(y, height, window.innerHeight),
+      });
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    if (ref.current) observer.observe(ref.current);
+    window.addEventListener('resize', place);
+    return () => { observer.disconnect(); window.removeEventListener('resize', place); };
+  }, [x, y]);
 
   useEffect(() => {
     const handler = (e: MouseEvent) => {
@@ -49,6 +68,7 @@ export function SidebarContextMenu({ x, y, path, isDir, onClose, onOpen, onOpenI
   const items: MenuItem[] = [];
 
   items.push({ label: 'Open', action: () => { onOpen(path); onClose(); } });
+  if (isDir) items.push({ label: 'Change icon…', action: () => { onClose(); useAppearanceStore.getState().customize(path); } });
   if (isDir && onOpenInTerminal) {
     items.push({ label: 'Open in Terminal', action: () => { onOpenInTerminal(path); onClose(); } });
   }
@@ -101,17 +121,16 @@ export function SidebarContextMenu({ x, y, path, isDir, onClose, onOpen, onOpenI
   }
 
   const menuWidth = 200;
-  const menuHeight = items.length * 30;
-  const adjustedX = x + menuWidth > window.innerWidth ? x - menuWidth : x;
-  const adjustedY = y + menuHeight > window.innerHeight ? y - menuHeight : y;
 
   return createPortal(
     <div
       ref={ref}
       data-command-menu="true"
       style={{
-        position: 'fixed', left: adjustedX, top: adjustedY, zIndex: 1000,
-        minWidth: menuWidth, background: 'var(--surface)', border: '1px solid var(--border)',
+        position: 'fixed', left: position.left, top: position.top, zIndex: 1000,
+        minWidth: `min(${menuWidth}px, calc(100vw - 16px))`, maxWidth: 'calc(100vw - 16px)',
+        maxHeight: 'calc(100vh - 16px)', overflowY: 'auto', boxSizing: 'border-box', overflowWrap: 'anywhere',
+        background: 'var(--surface)', border: '1px solid var(--border)',
         borderRadius: 6, padding: '4px 0', boxShadow: '0 8px 24px rgba(0,0,0,0.4)',
       }}
     >

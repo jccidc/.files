@@ -1,4 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
+import { BackgroundImagePreview } from './BackgroundImagePreview';
+import { FolderAppearanceControls } from './FolderAppearancePanel';
 import { useModalScope } from '../../hooks/useModalScope';
 import { useSettingsStore } from '../../stores/settings';
 import { THEMES, ACCENT_PRESETS, deriveTokens, resolveTheme, validateThemeJson, applyTheme } from '../../theme/themes';
@@ -971,18 +973,18 @@ export function SettingsPanel({ open, onClose }: Props) {
               </div>
 
               <div style={{ marginBottom: 16 }}>
-                <label style={labelStyle}>Icon Theme</label>
+                <label style={labelStyle}>Built-in icon colors</label>
                 <div style={{ display: 'flex', gap: 6 }}>
                   {(['minimal', 'colorful', 'monochrome'] as const).map((it) => (
                     <button
                       key={it}
-                      onClick={() => update({ icon_theme: it })}
+                      onClick={() => update({ icon_theme: it, icon_pack: '' })}
                       style={{
                         flex: 1, padding: '8px 0', borderRadius: 6, fontSize: 11, cursor: 'pointer',
-                        border: (settings.icon_theme || 'minimal') === it ? '1px solid var(--accent)' : '1px solid var(--border)',
-                        background: (settings.icon_theme || 'minimal') === it ? 'var(--aglow)' : 'var(--raised)',
-                        color: (settings.icon_theme || 'minimal') === it ? 'var(--accent)' : 'var(--t2)',
-                        fontWeight: (settings.icon_theme || 'minimal') === it ? 600 : 400,
+                        border: !settings.icon_pack && (settings.icon_theme || 'minimal') === it ? '1px solid var(--accent)' : '1px solid var(--border)',
+                        background: !settings.icon_pack && (settings.icon_theme || 'minimal') === it ? 'var(--aglow)' : 'var(--raised)',
+                        color: !settings.icon_pack && (settings.icon_theme || 'minimal') === it ? 'var(--accent)' : 'var(--t2)',
+                        fontWeight: !settings.icon_pack && (settings.icon_theme || 'minimal') === it ? 600 : 400,
                       }}
                     >
                       {it.charAt(0).toUpperCase() + it.slice(1)}
@@ -991,6 +993,7 @@ export function SettingsPanel({ open, onClose }: Props) {
                 </div>
               </div>
 
+              <FolderAppearanceControls />
               {sectionTitle('Background Pattern')}
               <div style={{ display: 'flex', gap: 6, marginBottom: 12, flexWrap: 'wrap' }}>
                 {(['none', 'dots', 'grid', 'noise', 'gradient', 'custom'] as const).map((p) => (
@@ -1015,16 +1018,17 @@ export function SettingsPanel({ open, onClose }: Props) {
                   <input
                     value={settings.bg_custom_url || ''}
                     onChange={(e) => update({ bg_custom_url: e.target.value })}
-                    placeholder="https://... or local path"
+                    placeholder="https://... or C:\\Pictures\\background.jpg"
                     style={inputStyle}
                   />
+                  <BackgroundImagePreview value={settings.bg_custom_url || ''} />
                 </div>
               )}
               {settings.bg_pattern && settings.bg_pattern !== 'none' && (
                 <div style={{ marginBottom: 16 }}>
                   <label style={labelStyle}>Pattern Opacity: {Math.round((settings.bg_opacity ?? 0.05) * 100)}%</label>
                   <input
-                    type="range" min="2" max="30" value={Math.round((settings.bg_opacity ?? 0.05) * 100)}
+                    type="range" min="2" max="70" value={Math.round((settings.bg_opacity ?? 0.05) * 100)}
                     onChange={(e) => update({ bg_opacity: Number(e.target.value) / 100 })}
                     style={{ width: '100%', accentColor: 'var(--accent)' }}
                   />
@@ -1584,7 +1588,7 @@ export function SettingsPanel({ open, onClose }: Props) {
                   style={inputStyle}
                 />
                 <div style={{ fontSize: 10, color: 'var(--t3)', marginTop: 4 }}>
-                  Used to browse and clone your GitHub repos from the sidebar.
+                  Browse repositories and preview files from the sidebar. Grant Contents: read access; local folders are linked explicitly.
                 </div>
               </div>
             </>

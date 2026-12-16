@@ -51,6 +51,7 @@ pub struct FileOpDone {
 
 /// Count total files and bytes for progress tracking
 fn count_files_recursive(path: &Path) -> (u64, u64) {
+    if interrupted() {return (0,0)}
     if reject_link(path).is_err() { return (0, 0); }
     if path.is_file() {
         let size = path.metadata().map(|m| m.len()).unwrap_or(0);
@@ -89,6 +90,25 @@ pub async fn copy_files_with_progress(
     dest: String,
     conflict_resolution: String,
 ) -> Result<FileOpResult, String> {
+    let task_id = op_id.clone();
+    let control = Arc::new(Control::default());
+    CONTROLS.lock().unwrap().insert(task_id.clone(), control.clone());
+    let result = crate::utils::background::run("transfer", move || {
+        LOCAL.with(|slot| slot.replace(Some(control)));
+        let _guard = Reset;
+        copy_files_with_progress_blocking(app,op_id,sources,dest,conflict_resolution)
+    }).await;
+    CONTROLS.lock().unwrap().remove(&task_id);
+    result
+}
+
+fn copy_files_with_progress_blocking(
+    app: AppHandle,
+    op_id: String,
+    sources: Vec<String>,
+    dest: String,
+    conflict_resolution: String,
+) -> Result<FileOpResult, String> {
     let dest_path = Path::new(&dest);
     if !dest_path.is_dir() {
         return Err(format!("Destination is not a directory: {}", dest));
@@ -104,10 +124,7 @@ pub async fn copy_files_with_progress(
         total_bytes += b;
     }
 
-    let cancel = CANCEL_FLAGS.lock().unwrap()
-        .entry(op_id.clone())
-        .or_insert_with(|| Arc::new(AtomicBool::new(false)))
-        .clone();
+    let cancel = LOCAL.with(|slot| slot.borrow().as_ref().unwrap().cancel.clone());
 
     let mut files_done = 0u64;
     let mut bytes_done = 0u64;
@@ -118,7 +135,7 @@ pub async fn copy_files_with_progress(
 
     let result: Result<(), String> = (|| {
         for src in &sources {
-            if cancel.load(Ordering::Relaxed) {
+            if interrupted() || cancel.load(Ordering::Relaxed) {
                 break;
             }
             let src_path = Path::new(src);
@@ -171,6 +188,7 @@ pub async fn copy_files_with_progress(
                 files_done += 1;
                 bytes_done += size;
             }
+            if cancel.load(Ordering::Relaxed){break}
             created_paths.push(target.to_string_lossy().to_string());
             completed_sources.push(src.clone());
         }
@@ -203,6 +221,25 @@ pub async fn move_files_with_progress(
     dest: String,
     conflict_resolution: String,
 ) -> Result<FileOpResult, String> {
+    let task_id = op_id.clone();
+    let control = Arc::new(Control::default());
+    CONTROLS.lock().unwrap().insert(task_id.clone(), control.clone());
+    let result = crate::utils::background::run("transfer", move || {
+        LOCAL.with(|slot| slot.replace(Some(control)));
+        let _guard = Reset;
+        move_files_with_progress_blocking(app,op_id,sources,dest,conflict_resolution)
+    }).await;
+    CONTROLS.lock().unwrap().remove(&task_id);
+    result
+}
+
+fn move_files_with_progress_blocking(
+    app: AppHandle,
+    op_id: String,
+    sources: Vec<String>,
+    dest: String,
+    conflict_resolution: String,
+) -> Result<FileOpResult, String> {
     let dest_path = Path::new(&dest);
     if !dest_path.is_dir() {
         return Err(format!("Destination is not a directory: {}", dest));
@@ -218,10 +255,7 @@ pub async fn move_files_with_progress(
         total_bytes += b;
     }
 
-    let cancel = CANCEL_FLAGS.lock().unwrap()
-        .entry(op_id.clone())
-        .or_insert_with(|| Arc::new(AtomicBool::new(false)))
-        .clone();
+    let cancel = LOCAL.with(|slot| slot.borrow().as_ref().unwrap().cancel.clone());
 
     let mut files_done = 0u64;
     let mut bytes_done = 0u64;
@@ -232,7 +266,7 @@ pub async fn move_files_with_progress(
 
     let result: Result<(), String> = (|| {
         for src in &sources {
-            if cancel.load(Ordering::Relaxed) {
+            if interrupted() || cancel.load(Ordering::Relaxed) {
                 break;
             }
             let src_path = Path::new(src);
@@ -276,7 +310,12 @@ pub async fn move_files_with_progress(
                 bytes_total: total_bytes,
             });
 
-            match std::fs::rename(src_path, &target) {
+            let moved = if conflict_resolution == "replace_all" {
+                std::fs::rename(src_path, &target)
+            } else {
+                rename_new(src_path, &target)
+            };
+            match moved {
                 Ok(()) => {
                     let (f, b) = count_files_recursive(&target);
                     files_done += f;
@@ -284,22 +323,27 @@ pub async fn move_files_with_progress(
                 }
                 // ERROR_NOT_SAME_DEVICE (17): rename can't cross volumes — copy, then delete source
                 Err(e) if e.raw_os_error() == Some(17) => {
+                    let original = snapshot(src_path)?;
+                    let old_skips = skipped.len();
                     if src_path.is_dir() {
                         copy_dir_with_progress(
                             src_path, &target, &app, &op_id,
                             &mut files_done, &mut bytes_done, total_files, total_bytes,
                             &cancel, &conflict_resolution, &mut skipped,
                         )?;
-                        if cancel.load(Ordering::Relaxed) {
+                        if interrupted() || cancel.load(Ordering::Relaxed) {
                             // Keep both source and partial destination. A concurrent user
                             // may have added files there; recursive cleanup is not safe.
                             break;
                         }
-                        std::fs::remove_dir_all(src_path).map_err(|e| e.to_string())?;
+                        if skipped.len() != old_skips {
+                            return Err("Some entries were skipped. Source retained.".into());
+                        }
+                        retire_verified_source(src_path, &original)?;
                     } else {
                         let size = src_path.metadata().map(|m| m.len()).unwrap_or(0);
                         if !copy_file_staged(src_path, &target, &cancel, conflict_resolution == "replace_all")? { break; }
-                        std::fs::remove_file(src_path).map_err(|e| e.to_string())?;
+                        retire_verified_source(src_path, &original)?;
                         files_done += 1;
                         bytes_done += size;
                     }
@@ -366,23 +410,45 @@ fn finish_op(
         error: result.as_ref().err().cloned(),
         cancelled: cancel.load(Ordering::Relaxed),
     });
-    CANCEL_FLAGS.lock().unwrap().remove(op_id);
     result
 }
 
 /// Cancel an in-progress file operation
 #[tauri::command]
 pub fn cancel_file_op(op_id: String) -> Result<(), String> {
-    if let Some(flag) = CANCEL_FLAGS.lock().unwrap().get(&op_id) {
-        flag.store(true, Ordering::Relaxed);
+    if let Some(job) = CONTROLS.lock().unwrap().get(&op_id) {
+        job.cancel.store(true, Ordering::Relaxed);
     }
     Ok(())
+}
+
+#[derive(Default)]
+struct Control { cancel: Arc<AtomicBool>, paused: AtomicBool }
+thread_local! {static LOCAL:std::cell::RefCell<Option<Arc<Control>>> = const {std::cell::RefCell::new(None)};}
+struct Reset;
+impl Drop for Reset {fn drop(&mut self){ LOCAL.with(|slot| slot.replace(None)); }}
+fn interrupted()->bool{
+    LOCAL.with(|slot|{
+        let borrow=slot.borrow();
+        let Some(job)=borrow.as_ref() else{return false};
+        while job.paused.load(Ordering::Relaxed) && !job.cancel.load(Ordering::Relaxed){
+            std::thread::sleep(std::time::Duration::from_millis(60));
+        }
+        job.cancel.load(Ordering::Relaxed)
+    })
+}
+#[tauri::command]
+pub fn pause_file_op(op_id:String,paused:bool)->Result<(),String>{
+    let map=CONTROLS.lock().unwrap();
+    let job=map.get(&op_id).ok_or("Transfer no longer running")?;
+    job.paused.store(paused,Ordering::Relaxed);Ok(())
 }
 
 /// Check for conflicts before starting a file operation.
 /// Returns list of conflicts so frontend can show a dialog.
 #[tauri::command]
-pub fn check_conflicts(sources: Vec<String>, dest: String) -> Result<Vec<FileConflict>, String> {
+pub async fn check_conflicts(sources: Vec<String>, dest: String) -> Result<Vec<FileConflict>, String> {
+    crate::utils::background::run("check_conflicts",move||{
     let dest_path = Path::new(&dest);
     let mut conflicts = Vec::new();
 
@@ -404,6 +470,7 @@ pub fn check_conflicts(sources: Vec<String>, dest: String) -> Result<Vec<FileCon
     }
 
     Ok(conflicts)
+    }).await
 }
 
 // ---- Internal helpers ----
@@ -412,7 +479,7 @@ use std::sync::Mutex;
 use std::collections::HashMap;
 
 lazy_static::lazy_static! {
-    static ref CANCEL_FLAGS: Mutex<HashMap<String, Arc<AtomicBool>>> = Mutex::new(HashMap::new());
+    static ref CONTROLS: Mutex<HashMap<String, Arc<Control>>> = Mutex::new(HashMap::new());
     static ref UNDO_RECORDS: Mutex<HashMap<String, Vec<UndoItem>>> = Mutex::new(HashMap::new());
 }
 
@@ -420,6 +487,46 @@ struct UndoItem {
     target: String,
     original: Option<String>,
     snapshot: Vec<(std::path::PathBuf, u64, std::time::SystemTime)>,
+}
+
+// The default Windows rename can overwrite a file created during a queued move.
+#[cfg(windows)]
+fn rename_new(src: &Path, dst: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name="kernel32")]
+    extern "system" { fn MoveFileExW(src: *const u16, dst: *const u16, flags: u32) -> i32; }
+    let wide = |path: &Path| path.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+    let (a, b) = (wide(src), wide(dst));
+    // Both UTF-16 buffers are NUL-terminated and valid throughout this synchronous call.
+    if unsafe { MoveFileExW(a.as_ptr(), b.as_ptr(), 0) } == 0 {
+        Err(std::io::Error::last_os_error())
+    } else { Ok(()) }
+}
+#[cfg(not(windows))]
+fn rename_new(src: &Path, dst: &Path) -> std::io::Result<()> {
+    if dst.try_exists()? { return Err(std::io::ErrorKind::AlreadyExists.into()); }
+    std::fs::rename(src,dst)
+}
+
+type SourceRecord = (std::path::PathBuf, u64, std::time::SystemTime);
+fn retire_verified_source(root: &Path, before: &[SourceRecord]) -> Result<(),String> {
+    if snapshot(root)? != before || interrupted() {
+        return Err("Source changed or move stopped. Source retained.".into());
+    }
+    // Never recursively delete a live tree. Only remove the entries we copied.
+    for (path, size, modified) in before.iter().rev() {
+        reject_link(path)?;
+        let meta = path.metadata().map_err(|e|e.to_string())?;
+        if meta.is_dir() {
+            std::fs::remove_dir(path).map_err(|e|e.to_string())?;
+        } else {
+            if meta.len() != *size || meta.modified().ok() != Some(*modified) {
+                return Err(format!("Changed during move. Retained {}", path.display()));
+            }
+            std::fs::remove_file(path).map_err(|e|e.to_string())?;
+        }
+    }
+    Ok(())
 }
 
 fn snapshot(path: &Path) -> Result<Vec<(std::path::PathBuf, u64, std::time::SystemTime)>, String> {
@@ -499,12 +606,12 @@ fn copy_dir_with_progress(
 ) -> Result<(), String> {
     reject_link(src)?;
     if dst.exists() { reject_link(dst)?; }
-    if cancel.load(Ordering::Relaxed) {
+    if interrupted() || cancel.load(Ordering::Relaxed) {
         return Ok(());
     }
     std::fs::create_dir_all(dst).map_err(|e| e.to_string())?;
     for entry in std::fs::read_dir(src).map_err(|e| e.to_string())? {
-        if cancel.load(Ordering::Relaxed) {
+        if interrupted() || cancel.load(Ordering::Relaxed) {
             return Ok(());
         }
         let entry = entry.map_err(|e| e.to_string())?;
@@ -574,6 +681,7 @@ pub(crate) fn validate_operation(sources: &[String], dest: &Path) -> Result<(), 
     reject_link(dest)?;
     let destination = std::fs::canonicalize(dest).map_err(|e| e.to_string())?;
     for source in sources {
+        if interrupted(){return Err("Cancelled during preflight".into())}
         let source = Path::new(source);
         reject_link(source)?;
         let canonical = std::fs::canonicalize(source).map_err(|e| e.to_string())?;
@@ -585,6 +693,7 @@ pub(crate) fn validate_operation(sources: &[String], dest: &Path) -> Result<(), 
         // Validate the complete source before modifying anything.
         if source.is_dir() {
             for entry in walkdir::WalkDir::new(source).follow_links(false) {
+                if interrupted(){return Err("Cancelled during preflight".into())}
                 reject_link(entry.map_err(|e| e.to_string())?.path())?;
             }
         }
@@ -595,6 +704,87 @@ pub(crate) fn validate_operation(sources: &[String], dest: &Path) -> Result<(), 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn late_source_entries_survive_cross_drive_cleanup() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("moving");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("a"), b"a").unwrap();
+        let before = snapshot(&root).unwrap();
+        std::fs::write(root.join("b"), b"new").unwrap();
+        assert!(retire_verified_source(&root,&before).is_err());
+        assert!(root.join("a").is_file() && root.join("b").is_file());
+        assert!(rename_new(&root.join("a"), &root.join("b")).is_err());
+        assert_eq!(std::fs::read(root.join("b")).unwrap(),b"new");
+        retire_verified_source(&root,&snapshot(&root).unwrap()).unwrap();
+        assert!(!root.exists());
+    }
+    #[test]
+    #[ignore = "requires a second volume and an accessible Windows SMB test path"]
+    fn transfer_across_volumes_and_loopback_smb() {
+        let root = std::env::var("DOTFILES_TEST_VOLUME").unwrap();
+        let smb = std::env::var("DOTFILES_TEST_SMB").unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let local = tempfile::tempdir_in(root).unwrap();
+        let network = tempfile::tempdir_in(smb).unwrap();
+        let source = temp.path().join("original.dat");
+        let copied = local.path().join("saved.dat");
+        let remote = network.path().join("remote.dat");
+        let data=vec![0x71;16*1024*1024];
+        std::fs::write(&source,&data).unwrap();
+        let before=snapshot(&source).unwrap();
+        let cancel=AtomicBool::new(false);
+        assert!(copy_file_staged(&source,&copied,&cancel,false).unwrap());
+        retire_verified_source(&source,&before).unwrap();
+        assert!(!source.exists());
+        assert_eq!(std::fs::read(&copied).unwrap(),data);
+        assert!(copy_file_staged(&copied,&remote,&cancel,false).unwrap());
+        assert_eq!(std::fs::read(&remote).unwrap(),data);
+        assert!(!copy_file_staged(&copied,&remote,&AtomicBool::new(true),true).unwrap());
+        assert_eq!(std::fs::read(&remote).unwrap(),data);
+        assert!(copy_file_staged(&copied,&source,&cancel,false).unwrap());
+        assert_eq!(std::fs::read(&source).unwrap(),data);
+    }
+    #[test]
+    fn sustained_copy_pause_cancel_and_missing_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("large.bin");
+        let dst = dir.path().join("saved.bin");
+        let block = vec![0x5a; 1024 * 1024];
+        {
+            use std::io::Write;
+            let mut file = std::fs::File::create(&src).unwrap();
+            for _ in 0..64 { file.write_all(&block).unwrap(); }
+        }
+        assert!(copy_file_staged(&src, &dst, &AtomicBool::new(false), false).unwrap());
+        assert_eq!(std::fs::metadata(&dst).unwrap().len(),64 * 1024 * 1024);
+        assert!(copy_file_staged(&src, &dir.path().join("offline/out"), &AtomicBool::new(false), false).is_err());
+        let control = Arc::new(Control { cancel: Arc::new(AtomicBool::new(false)), paused: AtomicBool::new(true) });
+        let c = control.clone();
+        let (tx,rx) = std::sync::mpsc::channel();
+        let job = std::thread::spawn(move || {
+            LOCAL.with(|slot| slot.replace(Some(c.clone())));
+            let _reset=Reset;
+            tx.send(()).unwrap();
+            copy_file_staged(&src,&dst,&c.cancel,true)
+        });
+        rx.recv().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(!job.is_finished());
+        control.cancel.store(true, Ordering::Relaxed);
+        assert!(!job.join().unwrap().unwrap());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(),2);
+    }
+    #[test]
+    fn verified_copy_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("in");
+        let dst = dir.path().join("out");
+        let bytes = vec![77u8; 600_300];
+        std::fs::write(&src,&bytes).unwrap();
+        assert!(copy_file_staged(&src,&dst,&AtomicBool::new(false),false).unwrap());
+        assert_eq!(std::fs::read(dst).unwrap(),bytes);
+    }
     #[test]
     fn cancelled_copy_preserves_existing_destination() {
         let dir = tempfile::tempdir().unwrap();
@@ -667,15 +857,31 @@ fn copy_file_staged(src: &Path, dst: &Path, cancel: &AtomicBool, replace: bool) 
     let parent = dst.parent().ok_or("Invalid copy destination")?;
     let mut staged = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
     let mut input = std::fs::File::open(src).map_err(|e| e.to_string())?;
-    let mut buffer = [0u8; 256 * 1024];
+    let mut buffer = vec![0u8; 256 * 1024];
     loop {
-        if cancel.load(Ordering::Relaxed) { return Ok(false); }
+        if interrupted() || cancel.load(Ordering::Relaxed) { return Ok(false); }
         let count = input.read(&mut buffer).map_err(|e| e.to_string())?;
         if count == 0 { break; }
         staged.write_all(&buffer[..count]).map_err(|e| e.to_string())?;
     }
     staged.as_file().sync_all().map_err(|e| e.to_string())?;
-    if cancel.load(Ordering::Relaxed) { return Ok(false); }
+    if interrupted() || cancel.load(Ordering::Relaxed) { return Ok(false); }
+    // Verify the staged bytes before publishing, including cross-volume moves.
+    use std::io::{Seek, SeekFrom};
+    input.seek(SeekFrom::Start(0)).map_err(|e|e.to_string())?;
+    let mut output=staged.reopen().map_err(|e|e.to_string())?;
+    let mut check=vec![0u8;buffer.len()];
+    loop {
+        if interrupted() || cancel.load(Ordering::Relaxed) {return Ok(false)}
+        let n=input.read(&mut buffer).map_err(|e|e.to_string())?;
+        if n==0 {
+            if output.read(&mut check[..1]).map_err(|e|e.to_string())?!=0{return Err("Copy verification failed: length changed".into())}
+            break;
+        }
+        output.read_exact(&mut check[..n]).map_err(|e|format!("Copy verification failed: {e}"))?;
+        if buffer[..n]!=check[..n]{return Err("Copy verification failed: data changed".into())}
+    }
+    drop(output);
     if replace { staged.persist(dst).map_err(|e| e.error.to_string())?; }
     else { staged.persist_noclobber(dst).map_err(|e| e.error.to_string())?; }
     Ok(true)

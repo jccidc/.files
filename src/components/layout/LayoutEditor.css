@@ -1,0 +1,195 @@
+.editing-layout [data-layout-toolbar] {
+  flex-wrap: wrap;
+  height: auto !important;
+  min-height: 38px;
+  padding: 6px !important;
+  max-height: 138px;
+  overflow: auto;
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.editing-layout [data-layout-toolbar] [data-tool] {
+  color: var(--t1) !important;
+  flex-shrink: 0;
+  opacity: 1 !important;
+  cursor: grab !important;
+  border-radius: 5px;
+  touch-action: none;
+  pointer-events: auto !important;
+}
+.editing-layout [data-tool] > *,
+.editing-layout [data-layout-section] > * {
+  pointer-events: none;
+}
+.editing-layout [data-layout-toolbar] input,
+.editing-layout [data-tool-divider] {
+  display: none !important;
+}
+.editing-layout [data-layout-section] {
+  margin: 4px;
+  padding: 3px 0;
+  cursor: grab;
+  border-radius: 6px;
+  border: 1px dashed color-mix(in srgb, var(--accent) 65%, var(--border));
+  min-height: 26px;
+  touch-action: pan-y;
+}
+.editing-layout [data-layout-section]:hover,
+.editing-layout [data-layout-toolbar] [data-tool]:hover {
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface)) !important;
+}
+.layout-dock {
+  background: var(--surface);
+  color: var(--t1);
+  z-index: 100;
+  position: relative;
+  font-size: 13px;
+  flex: none;
+  max-height: 40vh;
+  overflow: auto;
+  padding: 12px 18px;
+  box-shadow: 0 -5px 25px #0002;
+  border-top: 1px solid var(--accent);
+}
+.layout-dock header,
+.layout-dock footer,
+.layout-dock .restore-list,
+.layout-controls,
+.layout-controls > div > div,
+.layout-dock button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.layout-dock header strong {
+  font-size: 15px;
+}
+.layout-hint,
+.layout-dock small,
+.layout-dock footer {
+  font-size: 12px;
+  color: var(--t2);
+}
+.layout-dock .reset {
+  margin-left: auto;
+  background: transparent;
+  border-color: transparent;
+}
+.layout-dock button,
+.layout-dock select {
+  height: 30px;
+  background: var(--base);
+  border: 1px solid var(--border);
+  color: var(--t1);
+  font: inherit;
+  padding: 0 10px;
+  cursor: pointer;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+.layout-dock button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.layout-dock :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.layout-dock button:hover:not(:disabled),
+.layout-dock button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface));
+}
+.layout-dock button.apply,
+.layout-dock button.apply:hover {
+  background: var(--accent);
+  color: #10161c;
+  font-weight: 600;
+}
+.layout-controls {
+  gap: 24px;
+  margin: 6px 0 12px;
+  flex-wrap: wrap;
+}
+.layout-controls small {
+  display: block;
+  margin-bottom: 5px;
+  font-weight: 600;
+}
+.layout-dock .tab-choices {
+  gap: 4px;
+}
+.tab-choices i {
+  height: 15px;
+  width: 19px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+}
+.tab-choices .place-top {
+  border-top-width: 4px;
+}
+.tab-choices .place-left {
+  border-left-width: 5px;
+}
+.tab-choices .place-bottom {
+  border-bottom-width: 4px;
+}
+.layout-dock [data-hide-zone] {
+  height: 53px;
+  min-width: 143px;
+  margin-left: auto;
+  justify-content: center;
+  border: 1px dashed var(--t3);
+  color: var(--t2);
+  background: transparent;
+}
+.layout-dock [data-hide-zone].drop-active {
+  color: var(--t1);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 25%, var(--base));
+}
+.layout-dock footer {
+  gap: 22px;
+}
+.layout-dock footer label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.layout-dock footer span {
+  margin-left: auto;
+}
+.layout-dock .restore-list {
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.layout-dock .restore-list button {
+  height: 25px;
+  font-size: 12px;
+}
+.layout-ghost {
+  position: fixed;
+  z-index: 5000;
+  pointer-events: none;
+  color: var(--t1);
+  background: var(--surface);
+  border-radius: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--accent);
+  box-shadow: 0 4px 16px #0003;
+}
+@media (max-width: 900px) {
+  .layout-controls {
+    gap: 10px;
+  }
+  .layout-dock button,
+  .layout-dock select {
+    padding: 0 7px;
+  }
+  .layout-hint {
+    display: none;
+  }
+  .layout-dock {
+    padding: 9px 12px;
+  }
+}

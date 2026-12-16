@@ -14,7 +14,8 @@ fn drop_effect_format() -> u32 {
 
 /// Copy file paths to the Windows system clipboard using PowerShell Set-Clipboard
 #[tauri::command]
-pub fn clipboard_copy_files(paths: Vec<String>) -> Result<(), String> {
+pub async fn clipboard_copy_files(paths: Vec<String>) -> Result<(), String> {
+    crate::utils::background::run("clipboard_copy_files",move || {
     // Use Windows Forms Clipboard API via PowerShell for reliable Explorer interop
     let paths_escaped: Vec<String> = paths.iter().map(|p| p.replace('\'', "''")).collect();
     let path_list = paths_escaped.iter()
@@ -43,11 +44,13 @@ pub fn clipboard_copy_files(paths: Vec<String>) -> Result<(), String> {
         return Err(format!("Clipboard write failed: {}", stderr));
     }
     Ok(())
+    }).await
 }
 
 /// Cut file paths to the Windows system clipboard (copy + set preferred drop effect to MOVE)
 #[tauri::command]
-pub fn clipboard_cut_files(paths: Vec<String>) -> Result<(), String> {
+pub async fn clipboard_cut_files(paths: Vec<String>) -> Result<(), String> {
+    crate::utils::background::run("clipboard_cut_files",move || {
     let paths_escaped: Vec<String> = paths.iter().map(|p| p.replace('\'', "''")).collect();
     let path_list = paths_escaped.iter()
         .map(|p| format!("'{}'", p))
@@ -80,13 +83,15 @@ pub fn clipboard_cut_files(paths: Vec<String>) -> Result<(), String> {
         return Err(format!("Clipboard cut failed: {}", stderr));
     }
     Ok(())
+    }).await
 }
 
 /// Read file paths from the Windows system clipboard.
 /// Returns (paths, is_cut) — is_cut is true if the source app did a cut (move), false for copy.
 /// Uses PowerShell as primary method since clipboard-win has issues with Explorer's delayed rendering.
 #[tauri::command]
-pub fn clipboard_read_files() -> Result<(Vec<String>, bool), String> {
+pub async fn clipboard_read_files() -> Result<(Vec<String>, bool), String> {
+    crate::utils::background::run("clipboard_read_files",move || {
     // Try PowerShell first — handles Explorer's delayed rendering reliably
     let script = r#"
     $files = Get-Clipboard -Format FileDropList -ErrorAction SilentlyContinue
@@ -144,6 +149,7 @@ pub fn clipboard_read_files() -> Result<(Vec<String>, bool), String> {
         Ok(result) => Ok(result),
         Err(_) => Ok((vec![], false)),
     }
+    }).await
 }
 
 fn read_files_clipboard_win() -> Result<(Vec<String>, bool), String> {
@@ -193,7 +199,8 @@ fn check_drop_effect_ps() -> bool {
 /// Ctrl+V doesn't re-read the stale cut list and throw a bogus conflict dialog
 /// (Explorer clears the clipboard after a cut-paste the same way).
 #[tauri::command]
-pub fn clipboard_clear() -> Result<(), String> {
+pub async fn clipboard_clear() -> Result<(), String> {
+    crate::utils::background::run("clipboard_clear",move || {
     let script = r#"
     Add-Type -AssemblyName System.Windows.Forms
     [System.Windows.Forms.Clipboard]::Clear()
@@ -209,11 +216,13 @@ pub fn clipboard_clear() -> Result<(), String> {
         return Err(format!("Clipboard clear failed: {}", stderr));
     }
     Ok(())
+    }).await
 }
 
 /// Check if the system clipboard contains files (CF_HDROP)
 #[tauri::command]
-pub fn clipboard_has_files() -> Result<bool, String> {
+pub async fn clipboard_has_files() -> Result<bool, String> {
+    crate::utils::background::run("clipboard_has_files",move || {
     let script = r#"
     $files = Get-Clipboard -Format FileDropList -ErrorAction SilentlyContinue
     if ($files -and $files.Count -gt 0) { Write-Output 'true' } else { Write-Output 'false' }
@@ -226,4 +235,5 @@ pub fn clipboard_has_files() -> Result<bool, String> {
 
     let result = String::from_utf8_lossy(&output.stdout).trim().to_lowercase();
     Ok(result == "true")
+    }).await
 }

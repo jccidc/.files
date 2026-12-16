@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Marked } from 'marked';
-import DOMPurify from 'dompurify';
+import { sanitizePreviewHtml } from '../../utils/previewHtml';
 import { readTextPreview } from '../../api/filesystem';
 
 interface Props {
@@ -26,7 +26,7 @@ export function MarkdownPreview({ path, version }: Props) {
         if (cancelled) return;
         setTruncated(truncated);
         const result = await md.parse(content);
-        if (!cancelled) setHtml(DOMPurify.sanitize(result));
+        if (!cancelled) setHtml(sanitizePreviewHtml(result));
       })
       .catch((e) => { if (!cancelled) setError(String(e)); })
       .finally(() => { if (!cancelled) setLoading(false); });

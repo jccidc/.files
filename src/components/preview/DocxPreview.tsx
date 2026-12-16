@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { readFileBytes } from '../../api/filesystem';
 import mammoth from 'mammoth';
-import DOMPurify from 'dompurify';
+import { sanitizePreviewHtml } from '../../utils/previewHtml';
 
 interface Props {
   path: string;
@@ -66,7 +66,7 @@ export function DocxPreview({ path, version }: Props) {
           color: 'var(--t1)', fontFamily: "var(--font-family)", fontSize: 14,
           lineHeight: 1.7,
         }}
-        dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(html || '') }}
+        dangerouslySetInnerHTML={{ __html: sanitizePreviewHtml(html || '') }}
         className="docx-preview"
       />
       <style>{`

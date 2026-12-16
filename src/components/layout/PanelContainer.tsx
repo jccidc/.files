@@ -1,5 +1,6 @@
 import { useRef } from 'react';
 import { useLayoutStore } from '../../stores/layout';
+import { WorkspaceBar } from './WorkspaceBar';
 import { PanelContent } from './PanelContent';
 import { PanelSplitter } from './PanelSplitter';
 import type { LayoutNode } from '../../types';
@@ -63,8 +64,11 @@ export function PanelContainer() {
   const tree = useLayoutStore((s) => s.tree);
 
   return (
-    <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-      <LayoutRenderer node={tree} />
+    <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', containerType:'inline-size' }}>
+      <WorkspaceBar />
+      <div style={{flex:1,minHeight:0,display:'flex',flexDirection:'column',overflow:'hidden'}}>
+        <LayoutRenderer node={tree} />
+      </div>
     </div>
   );
 }
