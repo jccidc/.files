@@ -2,7 +2,7 @@
 
 A modern Windows file explorer replacement built with Tauri v2. Fast, lightweight, and packed with features that Windows Explorer should have had years ago.
 
-Current version: **0.5.0**. Artifact size and memory use depend on the build and workload.
+Current version: **0.6.0**. Artifact size and memory use depend on the build and workload.
 
 ![Demo](screenshots/demo-v3.gif)
 
@@ -18,7 +18,17 @@ Download the Windows x64 installer from [Releases](https://github.com/jccidc/.fi
 
 No other dependencies. No admin rights needed for per-user install.
 
-### New in v0.5.0
+### New in v0.6.0
+
+- Save a named workspace above the tabs. Click its name to restore panes and start fresh terminals.
+- Use the pencil to move toolbar buttons and sidebar sections directly on the window.
+- Press Ctrl+P and choose **Entire computer** to search local drives. Indexing starts automatically.
+- Collect files from multiple folders on the Shelf, compare panes and track large transfers.
+- Browse GitHub repositories without cloning. Choose among four bundled icon packs or customize one folder.
+
+Read the [v0.6.0 release notes](docs/releases/0.6.0.md) for search cache details and upgrade guidance.
+
+### Previously in v0.5.0
 
 - Preview saved Outlook `.msg` emails, including headers, message text and attachment names.
 - Save messages dragged from Classic Outlook into a folder, including structured-storage message drops.
@@ -239,7 +249,7 @@ Every file from all subfolders in one searchable list. 1669 files at a glance.
 - Full sidebar git panel: branch switcher, stage/unstage, commit, push/pull
 - Inline diff viewer with add/remove highlighting
 - Git status icons on file rows
-- Clone repos from GitHub directly
+- Browse repository files and branches without cloning
 
 ### Cloud Sources
 - GitHub repo browser with PAT authentication
